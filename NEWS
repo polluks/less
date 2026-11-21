@@ -11,7 +11,7 @@
 
 ======================================================================
 
-	Major changes between "less" versions 710 and 713
+	Major changes between "less" versions 710 and 714
 
 * The binary lesskey file format produced by lesskey(1) is
   no longer supported.
@@ -30,6 +30,8 @@
 
 * Add new mark characters ',' for middle line, '_' for target line,
   and '@' for last search match (github #790).
+
+* Add '+' prefix for LESSSECURE_ALLOW (github #845).
 
 * Improve behavior if ESC is mapped via lesskey (github #83).
 
@@ -58,6 +60,10 @@
 
 * Prevent queued tty input (mouse reports etc) from leaking out to the shell
   after less exits (github #825).
+
+* Fix handling of malformed OSC 8 sequence containing nested escape sequence.
+
+* Fix potentially unsafe shell escaping in a non-UTF8 multibyte charset.
 
 ======================================================================
 

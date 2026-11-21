@@ -464,7 +464,11 @@ public void flush(void)
 #endif
 
 	if (write(outfd, obuf, n) != (ssize_t) n)
+	{
+		if (!is_tty && outfd == 1)
+			quit(QUIT_ERROR);
 		screen_trashed();
+	}
 }
 
 /*
@@ -699,8 +703,11 @@ public void error(constant char *fmt, constant PARG *parg)
 
 	if (!interactive())
 	{
+		int save_outfd = outfd;
+		set_output(2, FALSE);
 		less_printf(fmt, parg);
 		putchr('\n');
+		set_output(save_outfd, FALSE);
 		return;
 	}
 
