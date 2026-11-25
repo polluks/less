@@ -130,6 +130,18 @@ extern IFILE curr_ifile;
 #if LOGFILE
 extern int logfile;
 extern char *namelogfile;
+
+static void write_logfile(constant void *data, size_t len)
+{
+	PARG parg;
+
+	if (write(logfile, data, len) == (ssize_t) len)
+		return;
+	close(logfile);
+	logfile = -1; /* Don't try to write to the failed log again. */
+	parg.p_string = namelogfile;
+	error(LM(Cannot_write_to_X), &parg);
+}
 #endif
 
 static int ch_addbuf();
@@ -312,7 +324,7 @@ static int ch_get(void)
 		if (secure_allow(SF_LOGFILE))
 		{
 			if (logfile >= 0 && n > 0)
-				write(logfile, &bp->data[bp->datasize], (size_t) n);
+				write_logfile(&bp->data[bp->datasize], (size_t) n);
 		}
 #endif
 
@@ -455,7 +467,7 @@ public void sync_logfile(void)
 	if (logfile < 0)
 		return;
 	nblocks = (ch_fpos + LBUFSIZE - 1) / LBUFSIZE;
-	for (block = 0;  block < nblocks;  block++)
+	for (block = 0;  block < nblocks && logfile >= 0;  block++)
 	{
 		lbool wrote = FALSE;
 		h = BUFHASH(block);
@@ -464,7 +476,7 @@ public void sync_logfile(void)
 			bp = bufnode_buf(bn);
 			if (bp->block == block)
 			{
-				write(logfile, bp->data, bp->datasize);
+				write_logfile(bp->data, bp->datasize);
 				wrote = TRUE;
 				break;
 			}
@@ -517,9 +529,9 @@ public int ch_seek(POSITION pos)
 	new_block = pos / LBUFSIZE;
 	if (!(ch_flags & CH_CANSEEK) && pos != ch_fpos && !buffered(new_block))
 	{
-		if (ch_fpos > pos)
+		if (ch_tell() > pos)
 			return (1);
-		while (ch_fpos < pos)
+		while (ch_tell() < pos)
 		{
 			if (ch_forw_get() == EOI)
 				return (1);

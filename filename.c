@@ -793,7 +793,7 @@ public char * lglob(constant char *afilename)
 	/*
 	 * Invoke lessecho, and read its output (a globbed list of filenames).
 	 */
-	len = strlen(lessecho) + strlen(filename) + (7*strlen(metachars())) + 24;
+	len = strlen(lessecho) + strlen(filename) + (7*strlen(metachars())) + strlen(qesc) + 24;
 	cmd = (char *) ecalloc(len, sizeof(char));
 	SNPRINTF4(cmd, len, "%s -p0x%x -d0x%x -e%s ", lessecho,
 		(unsigned char) openquote, (unsigned char) closequote, qesc);
@@ -976,6 +976,7 @@ public char * open_altfile(constant char *filename, int *pf, FILE **pfd)
 	{
 		unsigned char c;
 		int f;
+		ssize_t n;
 
 		/*
 		 * The alt file is a pipe. Read one char 
@@ -984,7 +985,14 @@ public char * open_altfile(constant char *filename, int *pf, FILE **pfd)
 		 */
 		f = fileno(fd);
 		SET_BINARY(f);
-		if (read(f, &c, 1) != 1)
+		for (;;)
+		{
+			n = iread(f, &c, 1);
+			if (n != READ_INTR && n != READ_AGAIN)
+				break;
+			psignals();
+		}
+		if (n != 1)
 		{
 			/*
 			 * Pipe is empty.
