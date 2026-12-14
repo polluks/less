@@ -322,10 +322,10 @@ static void protochar(char c, int where)
 		else
 		{
 			linenum = find_linenum(len - 1);
-			if (linenum <= 0)
-				ap_quest();
-			else 
+			if (linenum > 0 && sc_height > header_lines + 1)
 				ap_linenum(PAGE_NUM(linenum));
+			else
+				ap_quest();
 		}
 		break;
 #if EDITOR
@@ -345,6 +345,11 @@ static void protochar(char c, int where)
 			ap_quest();
 		else
 		{
+			if (strncmp(s, PATHNAME_SEP, strlen(PATHNAME_SEP)) != 0)
+			{
+				ap_char('.');
+				ap_str(PATHNAME_SEP);
+			}
 			ap_str(s);
 			free(s);
 		}
@@ -438,7 +443,7 @@ static void protochar(char c, int where)
 	case 'x': /* Name of next file */
 		h = next_ifile(curr_ifile);
 		if (h != NULL_IFILE)
-			ap_str(get_filename(h));
+			ap_estr(get_filename(h), TRUE);
 		else
 			ap_quest();
 		break;

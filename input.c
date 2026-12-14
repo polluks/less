@@ -218,11 +218,21 @@ get_forw_line:
 			new_pos = ch_tell();
 			if (backchars > 0 && (nochop || !chop_line()) && hshift == 0)
 			{
-				new_pos -= backchars + 1;
+				new_pos -= backchars + (c == '\n' ? 1 : 0);
 				endline = FALSE;
+				edisp_pos = new_pos;
 			} else
+			{
 				endline = TRUE;
-			edisp_pos = new_pos;
+				edisp_pos = new_pos;
+				if (backchars > 0)
+				{
+					/* Trailing bytes were truncated (chopped). */
+					edisp_pos -= backchars + (c == '\n' ? 1 : 0);
+					quit_if_one_screen = 0;
+					chopped = TRUE;
+				}
+			}
 			break;
 		}
 		if (c != '\r')
@@ -395,8 +405,9 @@ get_back_line:
 		 */
 		(void) ch_forw_get();    /* Skip the newline */
 		c = ch_forw_get();       /* First char of "current" line */
-		/* {{ what if c == EOI? }} */
-		(void) ch_back_get();    /* Restore our position */
+		/* Restore our position; ch_forw_get doesn't advance at EOI. */
+		if (c != EOI)
+			(void) ch_back_get();
 		(void) ch_back_get();
 
 		if (c == '\n' || c == '\r')
@@ -490,6 +501,12 @@ get_back_line:
 			{
 				backchars++;
 				goto shift;
+			}
+			if (backchars > 0)
+			{
+				/* Trailing bytes were truncated (chopped). */
+				chopped = TRUE;
+				quit_if_one_screen = 0;
 			}
 			endline = TRUE;
 			edisp_pos = new_pos;
@@ -587,7 +604,7 @@ get_back_line:
 		goto get_back_line;
 	}
 	if (status_col)
-		init_status_col(base_pos, line_position(), edisp_pos, new_pos);
+		init_status_col(base_pos, line_position(), edisp_pos, chopped ? curr_pos : new_pos);
 #endif
 	if (p_linepos != NULL)
 		*p_linepos = curr_pos;

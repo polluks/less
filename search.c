@@ -183,20 +183,35 @@ static void clear_pattern(struct pattern_info *info)
  */
 static int set_pattern(struct pattern_info *info, constant char *pattern, int search_type, int show_error)
 {
+	lbool ucase_pattern = (pattern == NULL) ? FALSE : is_ucase(pattern);
+	int old_caseless = is_caseless;
+#if !NO_REGEX
+	PATTERN_TYPE comp;
+	SET_NULL_PATTERN(comp);
+#endif
+
 	/*
 	 * Ignore case if -I is set OR
 	 * -i is set AND the pattern is all lowercase.
 	 */
-	info->is_ucase_pattern = (pattern == NULL) ? FALSE : is_ucase(pattern);
-	is_caseless = (info->is_ucase_pattern && caseless != OPT_ONPLUS) ? 0 : caseless;
+	is_caseless = (ucase_pattern && caseless != OPT_ONPLUS) ? 0 : caseless;
 #if !NO_REGEX
-	uncompile_pattern(&info->compiled);
+	/*
+	 * Compile into a temporary, so that if the new pattern is invalid,
+	 * the old pattern and its state are left intact.
+	 */
 	if (pattern != NULL)
 	{
-		if (compile_pattern(pattern, search_type, show_error, &info->compiled) < 0)
+		if (compile_pattern(pattern, search_type, show_error, &comp) < 0)
+		{
+			is_caseless = old_caseless;
 			return -1;
+		}
 	}
+	uncompile_pattern(&info->compiled);
+	info->compiled = comp;
 #endif
+	info->is_ucase_pattern = ucase_pattern;
 	/* Pattern compiled successfully; save the text too. */
 	if (info->text != NULL)
 		free(info->text);
@@ -1251,7 +1266,7 @@ static lbool matches_filters(POSITION pos, char *cline, size_t line_len, int *ch
 
 /*
  * Get the position of the first char in the screen line which
- * puts tpos on screen.
+ * puts the char just before tpos on screen.
  */
 static POSITION get_lastlinepos(POSITION pos, POSITION tpos, int sheight)
 {
@@ -1261,7 +1276,8 @@ static POSITION get_lastlinepos(POSITION pos, POSITION tpos, int sheight)
 	for (nlines = 0;;  nlines++)
 	{
 		POSITION npos = forw_line(pos, NULL, NULL);
-		if (npos > tpos)
+		/* If we reach EOF, no screen line ends past tpos, so stop here. */
+		if (npos == NULL_POSITION || npos >= tpos)
 		{
 			if (nlines < sheight)
 				return NULL_POSITION;
@@ -1465,18 +1481,22 @@ static osc8_match osc8_search_line1(int search_type, POSITION linepos, POSITION 
 	osc8_text_end     = spos + ptr_diff(op2.osc8_start,   line);
 
 	/* Save URI for message in prompt(). */
+	if (osc8_uri != NULL)
+		free(osc8_uri);
 	osc8_uri = saven(op1.uri_start, ptr_diff(op1.uri_end, op1.uri_start));
 	return OSC8_MATCH;
 }
 
 /*
  * Find the N-th OSC8 hyperlink in a line.
+ * line points to the line text after skipping skip bytes from the start
+ * of the line (which is at linepos).
  */
-static osc8_match osc8_search_line(int search_type, POSITION linepos, constant char *line, size_t line_len, constant char *param, POSITION clickpos, int *matches)
+static osc8_match osc8_search_line(int search_type, POSITION linepos, size_t skip, constant char *line, size_t line_len, constant char *param, POSITION clickpos, int *matches)
 {
 	while (*matches > 0)
 	{
-		POSITION spos = linepos;
+		POSITION spos = linepos + (POSITION) skip;
 		constant char *sline = line;
 		size_t sline_len = line_len;
 		osc8_match r;
@@ -1488,13 +1508,13 @@ static osc8_match osc8_search_line(int search_type, POSITION linepos, constant c
 			 */
 			if (search_type & SRCH_FORW)
 			{
-				size_t off = (size_t) (osc8_match_end - linepos);
+				size_t off = (size_t) (osc8_match_end - spos);
 				spos += off;
 				sline += off;
 				sline_len -= off;
 			} else
 			{
-				sline_len = (size_t) (osc8_match_start - linepos);
+				sline_len = (size_t) (osc8_match_start - spos);
 			}
 		}
 		r = osc8_search_line1(search_type, linepos, spos, sline, sline_len, param, clickpos);
@@ -1543,12 +1563,9 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 	size_t swidth = (size_t) (sc_width - line_pfx_width()); /*{{type-issue}}*/
 	size_t sheight = (size_t) (sc_height - sindex_from_sline(jump_sline));
 
+	if (nosearch_header_lines && pos_in_header(pos))
+		pos = header_end_pos;
 	linenum = find_linenum(pos);
-	if (nosearch_header_lines && linenum <= header_lines)
-	{
-		linenum = header_lines + 1;
-		pos = find_pos(linenum);
-	}
 	if (pos == NULL_POSITION)
 		return (-1);
 	oldpos = pos;
@@ -1663,12 +1680,14 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 		if (is_filtered(linepos))
 			continue;
 #endif
+		if (nosearch_header_lines && pos_in_header(linepos))
+			continue;
 		if (nosearch_header_cols)
 			skip_bytes = skip_columns(header_cols, &line, &line_len);
 #if OSC8_LINK
 		if (search_type & SRCH_OSC8)
 		{
-			if (osc8_search_line(search_type, linepos, line, line_len, osc8_search_param, NULL_POSITION, &matches) != OSC8_NO_MATCH)
+			if (osc8_search_line(search_type, linepos, (size_t) skip_bytes, line, line_len, osc8_search_param, NULL_POSITION, &matches) != OSC8_NO_MATCH)
 			{
 				if (plinepos != NULL)
 					*plinepos = linepos;
@@ -1752,7 +1771,7 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 						{
 							size_t start_off = ptr_diff(sp[0], cline);
 							size_t end_off = ptr_diff(ep[0], cline);
-							shift_visible(linepos, chpos[start_off], chpos[end_off]);
+							shift_visible(linepos, chpos[start_off] + skip_bytes, chpos[end_off] + skip_bytes);
 						}
 					} else if (plastlinepos != NULL)
 					{
@@ -1768,7 +1787,7 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 						{
 							size_t end_off = ptr_diff(ep[0], cline);
 							if (end_off >= swidth * sheight / 4) /* heuristic */
-								*plastlinepos = get_lastlinepos(linepos, linepos + chpos[end_off], (int) sheight);
+								*plastlinepos = get_lastlinepos(linepos, linepos + chpos[end_off] + skip_bytes, (int) sheight);
 						}
 					}
 					free(cline);
@@ -1803,7 +1822,10 @@ public void osc8_search(int search_type, constant char *param, int matches)
 		pos = forw_raw_line(osc8_linepos, &line, &line_len);
 		if (pos != NULL_POSITION)
 		{
-			if (osc8_search_line(search_type, osc8_linepos, line, line_len, param, NULL_POSITION, &matches) != OSC8_NO_MATCH)
+			int skip_bytes = 0;
+			if (nosearch_header_cols)
+				skip_bytes = skip_columns(header_cols, &line, &line_len);
+			if (osc8_search_line(search_type, osc8_linepos, (size_t) skip_bytes, line, line_len, param, NULL_POSITION, &matches) != OSC8_NO_MATCH)
 			{
 				osc8_shift_visible();
 #if HILITE_SEARCH
@@ -1864,7 +1886,7 @@ public lbool osc8_click(int sindex, int col)
 	linepos = beginning_of_line(linepos);
 	if (forw_raw_line(linepos, &line, &line_len) == NULL_POSITION)
 		return FALSE;
-	r = osc8_search_line(SRCH_FORW|SRCH_OSC8, linepos, line, line_len, NULL, clickpos, &matches);
+	r = osc8_search_line(SRCH_FORW|SRCH_OSC8, linepos, 0, line, line_len, NULL, clickpos, &matches);
 	if (r != OSC8_NO_MATCH)
 	{
 #if HILITE_SEARCH
@@ -2081,6 +2103,7 @@ public void chg_caseless(void)
  * Return the number of matches not yet found in this file
  * (that is, n minus the number of matches found).
  * Return -1 if the search should be aborted.
+ * Return -2 if the pattern is invalid; the previous pattern is kept.
  * Caller may continue the search in another file 
  * if less than n matches are found in this file.
  */
@@ -2137,7 +2160,7 @@ public int search(int search_type, constant char *pattern, int n)
 		 */
 		int show_error = !(search_type & SRCH_INCR);
 		if (set_pattern(&search_info, pattern, search_type, show_error) < 0)
-			return (-1);
+			return (-2);
 #if HILITE_SEARCH
 		if (hilite_search || status_col)
 		{
@@ -2415,6 +2438,8 @@ public lbool is_filtering(void)
 {
 	if (ch_getflags() & CH_HELPFILE)
 		return (FALSE);
+	if (sigs & S_INTERRUPT)
+		return (FALSE); /* filters will be cleared in psignals */
 	return (filter_infos != NULL);
 }
 #endif

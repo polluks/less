@@ -18,6 +18,8 @@
 
 * Enable -R by default (github #839).
 
+* Allow -+ and --+ option syntax to work on numeric options.
+
 * Add --time-file-size option (github #815).
 
 * Add --no-underline-header option (github #841).
@@ -37,7 +39,7 @@
 
 * Make --cmd complete certain incomplete commands, like + does.
 
-* Disallow -t option when LESSSECURE is set.
+* Disallow -t and -T options when LESSSECURE is set.
 
 * Make | command print done message before restoring alternate screen,
   so any output from the piped command can be seen.
@@ -109,6 +111,84 @@
 
 * Fix mouse clicks on OSC 8 links when double-width chars are present
   (github #865 and github #866).
+
+* Fix divide by zero on small screen using %D in prompt.
+
+* Fix dropped .lesskey file when LESSSKEY_CONTENT uses ${...}.
+
+* Fix invalid shift state using ESC-RIGHTARROW.
+
+* Fix bad search with -n and --no-search-header-lines.
+
+* Fix bugs related to searching in a long line.
+
+* Fix missing search mark in status column when scrolling backwards.
+
+* Fix case where terminal deinit can be sent without previous init.
+
+* Fix file leak (opening new file without closing old file).
+
+* Fix case where LESSOPEN script can be run more than once on same file.
+
+* Fix missing color changes when fg and bg are same color.
+
+* Fix possible use-after-free when saving file marks (github #869).
+
+* Fix possible use-after-free when clearing filters during SIGINT.
+
+* Don't allocate memory from the SIGUSR1 signal handler.
+
+* Fix hang with ESC-} and --status-line (github #870).
+
+* Fix corrupted display if file contains malformed escape sequence
+  (github #871).
+
+* Fix corrupted display when right-shift colored text with overstrike
+  (github #872).
+
+* Fix bad OSC 8 link when link containing multibyte chars is shifted
+  partially offscreen (github #873).
+
+* Fix bad OSC 8 underlining with malformed OSC 8 escape sequence
+  (github #874).
+
+* Fix hang if LESSANSIOSCALLOW contains non-numeric chars (github #875).
+
+* Fix filtering with --no-search-header-columns if header column
+  contains a TAB char (github #876).
+
+* Fix a couple of bugs in ^S searching (github #877).
+
+* Fix searching with more than 5 parentheses on PCRE1 (github #878).
+
+* SIGINT while running the "|" (pipe) command should not kill less.
+
+* %g in a prompt adds "./" to front of relative paths, to prevent strange
+  pathnames from being misinterpreted by the editor or other commands.
+
+* Fix possible array overflow when resizing screen.
+
+* Fix G command with -s and unterminated final line (github #880).
+
+* Fix --no-paste bug with multibyte chars after a newline (github #881).
+
+* Fix bug where fraction is retained across commands (github #882).
+
+* Fix possible problem with up/down arrows in cmd buffer with very
+  long commands (larger than 2048 bytes).
+
+* Fix mishandling of unknown option names in LESS_UNSUPPORT.
+
+* Fix inconsistent behavior after entering invalid search pattern
+  (github #884).
+
+* Fix bad handling of numeric options if = is not used (github #885).
+
+* Ignore receipt of SIGINT/SIGQUIT while already quitting.
+
+* Fix minor issues writing history file.
+
+* Fix loss of some settings when exiting help (github #886).
 
 ======================================================================
 

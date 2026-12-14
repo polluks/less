@@ -93,6 +93,7 @@ static POSITION bottompos;
 static int save_hshift;
 static int save_bs_mode;
 static int save_proc_backspace;
+static IFILE help_from_ifile = NULL_IFILE;
 static int screen_trashed_value = 0;
 static lbool literal_char = FALSE;
 static lbool ignoring_input = FALSE;
@@ -200,7 +201,7 @@ static void mca_search1(void)
 			static size_t buflen;
 			if (buf == NULL)
 			{
-				buflen = INT_STRLEN_BOUND(int)+strlen(LM(Sub_X)+1);
+				buflen = INT_STRLEN_BOUND(int)+strlen(LM(Sub_X))+1;
 				buf = ecalloc(buflen, sizeof(char));
 			}
 			SNPRINTF1(buf, buflen, LM(Sub_X), i);
@@ -968,6 +969,7 @@ static void prompt(void)
 	{
 		ungetsc(first_cmd_at_prompt);
 		ungetcc_end_command();
+		free(first_cmd_at_prompt);
 		first_cmd_at_prompt = NULL;
 		return;
 	}
@@ -1254,6 +1256,16 @@ public char peekcc(void)
 }
 
 /*
+ * Shift the view right by n columns, but not beyond MAX_HSHIFT.
+ */
+static void shift_right(LINENUM n)
+{
+	if (n > MAX_HSHIFT - hshift)
+		n = (hshift < MAX_HSHIFT) ? MAX_HSHIFT - hshift : 0;
+	hshift += (int) n;
+}
+
+/*
  * Search for a pattern, possibly in multiple files.
  * If SRCH_FIRST_FILE is set, begin searching at the first file.
  * If SRCH_PAST_EOF is set, continue the search thru multiple files.
@@ -1291,6 +1303,9 @@ static void multi_search(constant char *pattern, int n, int silent)
 	for (;;)
 	{
 		n = search(search_type, pattern, n);
+		if (n == -2)
+			/* Invalid pattern; don't change last search_type */
+			break;
 		/*
 		 * The SRCH_NO_MOVE flag doesn't "stick": it gets cleared
 		 * after being used once.  This allows "n" to work after
@@ -1505,6 +1520,24 @@ static POSITION get_pipe_pos(constant char *mark_msg, constant char *line_msg, m
 #endif /* PIPEC */
 
 /*
+ * The help file is being closed and ifile is about to be opened.
+ * Restore the settings that were saved when the help file was opened.
+ */
+public void end_help(IFILE ifile)
+{
+	bs_mode = save_bs_mode;
+	proc_backspace = save_proc_backspace;
+	/*
+	 * Restore the horizontal shift only if we're returning
+	 * to the file from which help was invoked.
+	 * Any other file starts unshifted.
+	 */
+	if (ifile == help_from_ifile)
+		hshift = save_hshift;
+	help_from_ifile = NULL_IFILE;
+}
+
+/*
  * Main command processor.
  * Accept and execute commands until a quit command.
  */
@@ -1533,6 +1566,7 @@ public void commands(void)
 		clear_mca();
 		cmd_accept();
 		number = 0;
+		fraction = 0;
 		curropt = NULL;
 
 		/*
@@ -1769,7 +1803,7 @@ public void commands(void)
 			 */
 			cmd_exec();
 			pos_rehead(FALSE);
-			hshift += wheel_lines;
+			shift_right(wheel_lines);
 			screen_trashed();
 			break;
 
@@ -1974,9 +2008,6 @@ public void commands(void)
 				 * just means return to viewing the
 				 * previous file.
 				 */
-				hshift = save_hshift;
-				bs_mode = save_bs_mode;
-				proc_backspace = save_proc_backspace;
 				if (edit_prev(1) == 0)
 					break;
 			}
@@ -2128,6 +2159,7 @@ public void commands(void)
 			if (ch_getflags() & CH_HELPFILE)
 				break;
 			cmd_exec();
+			help_from_ifile = curr_ifile;
 			save_hshift = hshift;
 			hshift = 0;
 			save_bs_mode = bs_mode;
@@ -2469,8 +2501,11 @@ public void commands(void)
 			 * Shift view left.
 			 */
 			if (number > 0)
+			{
+				if (number > MAX_HSHIFT)
+					number = MAX_HSHIFT;
 				shift_count = (int) number;
-			else
+			} else
 				number = (shift_count > 0) ? shift_count : sc_width / 2;
 			if (number > hshift)
 				number = hshift;
@@ -2486,17 +2521,21 @@ public void commands(void)
 			 * Shift view right.
 			 */
 			if (number > 0)
+			{
+				if (number > MAX_HSHIFT)
+					number = MAX_HSHIFT;
 				shift_count = (int) number;
-			else
+			} else
 				number = (shift_count > 0) ? shift_count : sc_width / 2;
 			pos_rehead(FALSE);
 			if (action == A_RSHIFT_LIMIT)
 			{
-				int ll = longest_line_width();
-				if (hshift + sc_width + (int) number > ll)
-					number = ll - hshift - sc_width;
+				/* Don't shift past the end of the longest line. */
+				int room = longest_line_width() - hshift - sc_width;
+				if (number > room)
+					number = (room < 0) ? 0 : room;
 			}
-			hshift += (int) number;
+			shift_right(number);
 			screen_trashed();
 			cmd_exec();
 			break;

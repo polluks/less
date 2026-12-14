@@ -686,16 +686,21 @@ static int cmd_updown(int action)
 			 */
 			break;
 		}
-		if (strncmp(cmdbuf, ml->string, updown_match) == 0)
+		s = ml->string;
+		/*
+		 * Skip entries too long for cmdbuf (e.g. long filenames
+		 * in the examine history). Truncating them could
+		 * silently produce a different command.
+		 */
+		if (strlen(s) >= sizeof(cmdbuf)-1)
+			continue;
+		if (strncmp(cmdbuf, s, updown_match) == 0)
 		{
 			/*
 			 * This entry matches; stop here.
 			 * Copy the entry into cmdbuf and echo it on the screen.
 			 */
 			curr_mlist->curr_mp = ml;
-			s = ml->string;
-			if (s == NULL)
-				s = "";
 			cmd_offset = 0;
 			cmd_home();
 			clear_eol();
@@ -823,8 +828,8 @@ public void cmd_accept(void)
 	 */
 	if (curr_mlist == NULL || curr_mlist == ml_examine)
 		return;
-	cmd_addhist(curr_mlist, cmdbuf, TRUE);
 	curr_mlist->modified = TRUE;
+	cmd_addhist(curr_mlist, cmdbuf, TRUE);
 #endif
 }
 
@@ -1351,7 +1356,14 @@ static int cmd_char2(char c, lbool stay_in_completion)
 		literal = FALSE;
 		return (cmd_ichar(cmd_mbc_buf, len));
 	}
-		
+
+	/*
+	 * Multibyte chars don't go through cmd_edit,
+	 * so check here whether we are ignoring input (--no-paste).
+	 */
+	if (len > 1 && is_ignoring_input(A_INVALID))
+		return (CC_OK);
+
 	/*
 	 * See if it is a line-editing character.
 	 */
@@ -1686,6 +1698,9 @@ static void copy_hist(void *uparam, struct mlist *ml, constant char *string)
 
 	if (string == NULL) /* End of file */
 	{
+		/* Append any new entries to the end of the last mlist. */
+		if (ctx->mlist != NULL)
+			write_mlist(ctx->mlist, ctx->fout);
 		/* Write any sections that were not in the original file. */
 		if (mlist_search.modified)
 		{

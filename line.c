@@ -150,7 +150,8 @@ static struct color_map color_map[] = {
 struct ansi_state {
 	osc8_state ostate; /* State while processing OSC8 sequence */
 	unsigned int otype; /* OSC type number */
-	unsigned int escs_in_seq;
+	unsigned int escs_in_seq; /* Number of ESCs stored in the line buffer */
+	lbool in_osc8_link_before; /* Value of in_osc8_link before the sequence */
 };
 
 /*
@@ -178,21 +179,43 @@ public void init_line(void)
 	if (!isnullenv(s))
 	{
 		struct xbuffer xbuf;
+		lbool bad = FALSE;
 		xbuf_init(&xbuf);
 		for (;;)
 		{
 			long num;
+			constant char *es;
+			lbool ok;
 			s = skipspc(s);
 			if (*s == '\0')
 				break;
-			num = lstrtoulc(s, &s, 10);
-			s = skipspc(s);
+			if (*s == ',')
+			{
+				/* Ignore empty entry. */
+				++s;
+				continue;
+			}
+			num = (long) lstrtoulc(s, &es, 10);
+			/* Entry must be a number (that didn't overflow), then a comma or end of string. */
+			ok = (es != s && num != -1);
+			s = skipspc(es);
+			if (*s != ',' && *s != '\0')
+				ok = FALSE;
+			/* Skip to the next entry. */
+			while (*s != '\0' && *s != ',')
+				++s;
 			if (*s == ',')
 				++s;
-			xbuf_add_data(&xbuf, &num, sizeof(num));
-			++osc_ansi_allow_count;
+			if (ok)
+			{
+				xbuf_add_data(&xbuf, &num, sizeof(num));
+				++osc_ansi_allow_count;
+			} else
+				bad = TRUE;
 		}
 		osc_ansi_allow = (long *) xbuf.data;
+		if (bad)
+			error(LM(invalid_number_in_LESSANSIOSCALLOW), NULL_PARG);
 	}
 
 	linebuf.buf = (char *) ecalloc(LINEBUF_SIZE, sizeof(char));
@@ -786,7 +809,6 @@ static ansi_state ansi_step2(struct ansi_state *pansi, LWCHAR ch, lbool content)
 			return osc_return(pansi, OSC_END, valid_osc_type(pansi->otype, content) ? ANSI_END : ANSI_ERR);
 		if (IS_CSI_START(ch))
 		{
-			pansi->escs_in_seq++;
 			return osc_return(pansi,
 					pansi->ostate == OSC8_URI ? OSC8_URI_CSI : OSC_STRING_CSI, ANSI_MID);
 		}
@@ -935,7 +957,14 @@ static int store_char(LWCHAR ch, int a, constant char *rep, POSITION pos)
 	{
 		if (line_pos == NULL_POSITION)
 			line_pos = pos;
-		if (shifted_ansi.end > 0)
+		/*
+		 * If linebuf.end < linebuf.print, we are overstriking a char
+		 * that was shifted off the screen (backc moved end below print).
+		 * Don't copy shifted ANSI sequences yet; they would be put
+		 * below print (so never output) and would overwrite the
+		 * overstruck char, which rep may point to.
+		 */
+		if (shifted_ansi.end > 0 && linebuf.end >= linebuf.print)
 		{
 			/* Copy shifted ANSI sequences to beginning of line. */
 			for (i = 0;  i < shifted_ansi.end;  i++)
@@ -973,14 +1002,15 @@ static int store_char(LWCHAR ch, int a, constant char *rep, POSITION pos)
 		(linebuf.end == linebuf.print || (linebuf.end == linebuf.print+1 && (linebuf.attr[linebuf.end-1] & AT_PLACEHOLDER))))
 		need_shift = TRUE;
 	inc_end_column(w);
+	if (need_shift && a == AT_ANSI)
+		/* Save ANSI attributes; save all bytes of a multibyte char. */
+		xbuf_add_data(&shifted_ansi, rep, replen);
 	for (i = 0;  i < replen;  i++)
 		add_linebuf(*rep++, a, 0);
 
 	if (need_shift)
 	{
 		/* We haven't left-shifted enough yet. */
-		if (a == AT_ANSI)
-			xbuf_add_char(&shifted_ansi, (char) ch); /* Save ANSI attributes */
 		if (linebuf.end > linebuf.print)
 		{
 			/* Shift left enough to put last byte of this char at print-1. */
@@ -1218,9 +1248,20 @@ static void remove_ansi(void)
 	size_t *end = (cshift < hshift) ? &shifted_ansi.end : &linebuf.end;
 	constant char *p = start + *end;
 	LWCHAR bch;
+	/* The removed sequence may have changed in_osc8_link; undo that. */
+	in_osc8_link = line_ansi->in_osc8_link_before;
+	if (line_ansi->escs_in_seq == 0)
+	{
+		/* Nothing of the sequence was stored. */
+		xbuf_reset(&last_ansi);
+		return;
+	}
+	/* Back up to the first ESC of the sequence (the escs_in_seq'th ESC from the end). */
 	do {
 		bch = step_charc(&p, -1, start);
-	} while (p > start && (!IS_CSI_START(bch) || line_ansi->escs_in_seq-- > 0));
+		if (IS_CSI_START(bch) && --line_ansi->escs_in_seq == 0)
+			break;
+	} while (p > start);
 	*end = ptr_diff(p, start);
 	xbuf_reset(&last_ansi);
 }
@@ -1232,6 +1273,9 @@ static int store_ansi(LWCHAR ch, constant char *rep, POSITION pos)
 	{
 	case ANSI_MID: {
 		STORE_CHAR(ch, AT_ANSI, rep, pos);
+		/* Count stored ESCs, so remove_ansi can find the start of the sequence. */
+		if (IS_CSI_START(ch))
+			line_ansi->escs_in_seq++;
 		switch (ansi_osc8_state(line_ansi))
 		{
 		case OSC8_PARAMS: in_osc8_link = FALSE; break;
@@ -1308,7 +1352,10 @@ static int do_append(LWCHAR ch, constant char *rep, POSITION pos)
 	{
 		line_ansi = ansi_start(ch);
 		if (line_ansi != NULL)
+		{
 			ansi_in_line = TRUE;
+			line_ansi->in_osc8_link_before = in_osc8_link;
+		}
 	}
 
 	overstrike = 0;
@@ -1575,40 +1622,105 @@ public void pdone(lbool endline, lbool chopped, lbool forw, lbool full_pad)
  * Duplicating this complicated logic is not a good design.
  */
 
-/* Since ch_read_utf8 is called only by col_vs_pos, we can use '\n'
- * as end-of-line marker since col_vs_pos treats '\n' and ERR the same. */
-#define UTF8_ERR ((LWCHAR)'\n')
-
 /*
  * Read one complete char (possibly UTF-8).
+ * This must handle errors the same way pappend() does: malformed UTF-8
+ * sequences are displayed with prchar(). In that case set *raw_width to
+ * the width of the prchar strings and return the last character.
  */
-static LWCHAR ch_read_utf8(void)
+static LWCHAR ch_read_utf8(int utf8_err, int *raw_width)
 {
 	char utf8_buf[MAX_UTF_CHAR_LEN];
-	int utf8_len = 0;
+	int utf8_len;
+	int need;
+	int ich;
+	int i;
+	LWCHAR last_ch = '\0';
 
-	for (;;)
+	*raw_width = 0;
+	if (ABORT_SIGS())
+		return utf8_err;
+	ich = ch_forw_get();
+	if (ich < 0) /* includes EOI */
+		return utf8_err;
+	utf8_buf[0] = (char) ich;
+	utf8_len = 1;
+	if (!utf_mode || IS_ASCII_OCTET(ich))
+		return (LWCHAR) (unsigned char) ich;
+	if (IS_UTF8_LEAD(ich))
 	{
-		char ch1;
-		int ich;
-		if (ABORT_SIGS())
-			return UTF8_ERR;
-		ich = ch_forw_get();
-		if (ich < 0) /* includes EOI */
-			return UTF8_ERR;
-		ch1 = (char) ich;
-		if (!utf_mode)
-			return (LWCHAR) (unsigned char) ch1;
-		if (utf8_len >= MAX_UTF_CHAR_LEN) /* invalid UTF-8 sequence */
-			return UTF8_ERR;
-		utf8_buf[utf8_len++] = ch1;
-		if (is_utf8_well_formed(utf8_buf, utf8_len))
-			return get_wchar(utf8_buf);
+		/*
+		 * pappend_b always reads at least one byte after a lead byte,
+		 * even if utf_len returns 1 (for 5- and 6-byte lead bytes).
+		 */
+		need = utf_len((char) ich);
+		if (need < 2)
+			need = 2;
+		for (;;)
+		{
+			if (ABORT_SIGS())
+				return utf8_err;
+			ich = ch_forw_get();
+			if (ich < 0) /* EOI: truncated sequence */
+				break;
+			if (!IS_UTF8_TRAIL(ich))
+			{
+				/* Truncated sequence; unread the byte that ended it. */
+				(void) ch_back_get();
+				break;
+			}
+			utf8_buf[utf8_len++] = (char) ich;
+			if (utf8_len >= need)
+			{
+				if (is_utf8_well_formed(utf8_buf, utf8_len))
+					return get_wchar(utf8_buf);
+				break; /* complete, but not shortest form */
+			}
+		}
 	}
-	/*NOTREACHED*/
+	/* Invalid lead byte, stray trail byte, or invalid sequence. */
+	for (i = 0; i < utf8_len; i++)
+	{
+		constant char *bin = prchar((LWCHAR) (unsigned char) utf8_buf[i]);
+		int binlen = (int) strlen(bin);
+		*raw_width += binlen;
+		if (i == utf8_len-1 && binlen > 0)
+			last_ch = (LWCHAR) (unsigned char) bin[binlen-1];
+	}
+	return last_ch;
 }
 
 struct col_pos { int col; POSITION pos; };
+
+/*
+ * Return the number of screen columns used to display a char
+ * (not part of an ANSI sequence), if it is displayed at column col
+ * and follows prev_ch. The result may be negative (for backspace).
+ */
+static int char_columns(LWCHAR ch, LWCHAR prev_ch, int col)
+{
+	int attr = 0; /* {{ ignoring attribute is not correct for magic cookie terminals }} */
+
+	if (ch == '\b')
+	{
+		if (proc_backspace == OPT_ONPLUS || (bs_mode == BS_CONTROL && proc_backspace == OPT_OFF))
+			return (int) strlen(prchar(ch));
+		return (utf_mode && is_wide_char(prev_ch)) ? -2 : -1;
+	}
+	if (ch == '\t')
+	{
+		if (proc_tab == OPT_ONPLUS || (bs_mode == BS_CONTROL && proc_tab == OPT_OFF))
+			return (int) strlen(prchar(ch));
+		return tab_spaces(col);
+	}
+	if ((!utf_mode || is_ascii_char(ch)) && control_char(ch))
+		return (int) strlen(prchar(ch));
+	if (is_omit_char(ch))
+		return (bs_mode == BS_CONTROL) ? (int) strlen(utf_mode ? prutfchar(ch) : prchar(ch)) : 0;
+	if (utf_mode && ctldisp != OPT_ON && is_ubin_char(ch))
+		return (int) strlen(prutfchar(ch));
+	return pwidth(ch, attr, prev_ch, attr);
+}
 
 static void col_vs_pos(POSITION linepos, mutable struct col_pos *cp, POSITION saved_pos, int saved_col)
 {
@@ -1623,14 +1735,22 @@ static void col_vs_pos(POSITION linepos, mutable struct col_pos *cp, POSITION sa
 	{
 		LWCHAR ch;
 		int cw = 0;
+		int raw_width;
 
 		if (ABORT_SIGS())
 			break;
 		chpos = ch_tell();
-		ch = ch_read_utf8();
-		if (ch == UTF8_ERR) /* includes '\n' and EOI */
+		ch = ch_read_utf8('\n', &raw_width);
+		if (raw_width > 0)
+		{
+			/*
+			 * Invalid UTF-8: pappend_b stores it in binary form,
+			 * bypassing ANSI processing. ch is the last char stored.
+			 */
+			cw = raw_width;
+		} else if (ch == '\n') /* includes EOI and other errs */
 			break;
-		if (pansi != NULL)
+		else if (pansi != NULL)
 		{
 			if (ansi_step(pansi, ch) != ANSI_MID)
 			{
@@ -1641,36 +1761,13 @@ static void col_vs_pos(POSITION linepos, mutable struct col_pos *cp, POSITION sa
 		{
 			/* start of ansi sequence */
 			(void) ansi_step(pansi, ch);
-		} else if (ch == '\b')
-		{
-			if (proc_backspace == OPT_ONPLUS || (bs_mode == BS_CONTROL && proc_backspace == OPT_OFF))
-				cw = (int) strlen(prchar(ch));
-			else
-				cw = (utf_mode && is_wide_char(prev_ch)) ? -2 : -1;
-		} else if (ch == '\t')
-		{
-			if (proc_tab == OPT_ONPLUS || (bs_mode == BS_CONTROL && proc_tab == OPT_OFF))
-				cw = (int) strlen(prchar(ch));
-			else
-				cw = tab_spaces(col);
-		} else if ((!utf_mode || is_ascii_char(ch)) && control_char(ch))
-		{
-			cw = (int) strlen(prchar(ch));
 		} else
 		{
-			int attr = 0; /* {{ ignoring attribute is not correct for magic cookie terminals }} */
-			if (is_omit_char(ch))
-			{
-				if (bs_mode == BS_CONTROL)
-					cw = strlen(utf_mode ? prutfchar(ch) : prchar(ch));
-			} else if (utf_mode && ctldisp != OPT_ON && is_ubin_char(ch))
-				cw = (int) strlen(prutfchar(ch));
-			else
-				cw = pwidth(ch, attr, prev_ch, attr);
+			cw = char_columns(ch, prev_ch, col);
 		}
 		col += cw;
 		prev_ch = ch;
-		if (cp->pos != NULL_POSITION && chpos == cp->pos) /* found the position we want */
+		if (cp->pos != NULL_POSITION && chpos <= cp->pos && cp->pos < ch_tell()) /* found the position we want */
 			break;
 		if (cp->col >= 0 && col > cp->col && cw > 0) /* found the column we want */
 			break;
@@ -1908,12 +2005,13 @@ public int skip_columns(int cols, constant char **linep, size_t *line_lenp)
 	constant char *line = *linep;
 	constant char *eline = line + *line_lenp;
 	LWCHAR pch = 0;
+	int col = 0;
 	size_t bytes;
 
-	while (cols > 0 && line < eline)
+	while (col < cols && line < eline)
 	{
 		LWCHAR ch = step_charc(&line, +1, eline);
-		struct ansi_state *pansi = ansi_start(ch);
+		struct ansi_state *pansi = (ctldisp == OPT_ONPLUS) ? ansi_start(ch) : NULL;
 		if (pansi != NULL)
 		{
 			skip_ansi(pansi, ch, &line, eline);
@@ -1921,8 +2019,8 @@ public int skip_columns(int cols, constant char **linep, size_t *line_lenp)
 			pch = 0;
 		} else
 		{
-			int w = pwidth(ch, 0, pch, 0);
-			cols -= w;
+			/* Use the same widths as col_vs_pos, so we skip what is displayed. */
+			col += char_columns(ch, pch, col);
 			pch = ch;
 		}
 	}
@@ -1995,11 +2093,13 @@ public int longest_line_width(void)
 	int save_width = sc_width;
 	int save_cshift = cshift;
 	int save_hshift = hshift;
+	int save_status_line = status_line;
 	int sindex;
 	int longest = 0;
 
 	sc_width = INT_MAX; /* so forw_line() won't chop */
 	hshift = cshift = 0; /* so sc_width+cshift doesn't overflow */
+	status_line = 0; /* so pdone doesn't pad line to sc_width (INT_MAX) */
 	for (sindex = TOP; sindex < sc_height-1; sindex++)
 		if ((pos = position(sindex)) != NULL_POSITION)
 			break;
@@ -2012,6 +2112,7 @@ public int longest_line_width(void)
 	sc_width = save_width;
 	hshift = save_hshift;
 	cshift = save_cshift;
+	status_line = save_status_line;
 	return longest;
 }
 

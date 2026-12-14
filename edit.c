@@ -458,6 +458,7 @@ public int edit_ifile(IFILE ifile)
 	char *alt_filename = NULL; /* Silence warning on older gcc versions */
 	FILE *altpipe;
 	IFILE was_curr_ifile;
+	lbool was_helpfile = FALSE;
 	char *p;
 	PARG parg;
 	ssize_t nread = 0;
@@ -596,7 +597,7 @@ public int edit_ifile(IFILE ifile)
 	was_curr_ifile = save_curr_ifile();
 	if (curr_ifile != NULL_IFILE)
 	{
-		int was_helpfile = (ch_getflags() & CH_HELPFILE);
+		was_helpfile = (ch_getflags() & CH_HELPFILE) != 0;
 		close_file();
 		if (was_helpfile && held_ifile(was_curr_ifile) <= 1)
 		{
@@ -697,6 +698,8 @@ public int edit_ifile(IFILE ifile)
 			scan_eof();
 		set_header(ch_zero());
 	}
+	if (was_helpfile)
+		end_help(ifile);
 	return (0);
 }
 
@@ -762,27 +765,6 @@ public int edit_list(char *filelist)
 }
 
 /*
- * Edit the first file in the command line (ifile) list.
- */
-public int edit_first(void)
-{
-	if (nifile() == 0)
-		return (edit_stdin());
-	curr_ifile = NULL_IFILE;
-	return (edit_next(1));
-}
-
-/*
- * Edit the last file in the command line (ifile) list.
- */
-public int edit_last(void)
-{
-	curr_ifile = NULL_IFILE;
-	return (edit_prev(1));
-}
-
-
-/*
  * Edit the n-th next or previous file in the command line (ifile) list.
  */
 static int edit_istep(IFILE h, int n, int dir)
@@ -841,6 +823,24 @@ static int edit_iprev(IFILE h, int n)
 public int edit_prev(int n)
 {
 	return edit_istep(curr_ifile, n, -1);
+}
+
+/*
+ * Edit the first file in the command line (ifile) list.
+ */
+public int edit_first(void)
+{
+	if (nifile() == 0)
+		return (edit_stdin());
+	return (edit_inext(NULL_IFILE, 1));
+}
+
+/*
+ * Edit the last file in the command line (ifile) list.
+ */
+public int edit_last(void)
+{
+	return (edit_iprev(NULL_IFILE, 1));
 }
 
 /*

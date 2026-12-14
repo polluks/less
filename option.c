@@ -94,6 +94,8 @@ public void scan_option(constant char *s, lbool is_env)
 			case O_NUMBER:
 				printopt = opt_desc(pendopt);
 				getnumc(&s, printopt, (pendopt->otype & O_NEGOK) != 0, pendopt->ovar);
+				if (pendopt->ofunc != NULL)
+					(*pendopt->ofunc)(INIT, s);
 				break;
 			}
 		}
@@ -265,6 +267,13 @@ public void scan_option(constant char *s, lbool is_env)
 			}
 			break;
 		case O_STRING:
+			if (set_default)
+			{
+				PARG parg;
+				parg.p_string = opt_desc(o);
+				error(LM(Cannot_use_dash_plus), &parg);
+				return;
+			}
 			if (*s == '\0')
 			{
 				/*
@@ -287,14 +296,20 @@ public void scan_option(constant char *s, lbool is_env)
 				return;
 			break;
 		case O_NUMBER:
-			if (*s == '\0')
+			if (set_default)
 			{
-				pendopt = o;
-				return;
+				if (!(o->otype & O_UNSUPPORTED))
+					*(o->ovar) = o->odefault;
+			} else
+			{
+				if (*s == '\0')
+				{
+					pendopt = o;
+					return;
+				}
+				if (!(o->otype & O_UNSUPPORTED))
+					getnumc(&s, printopt, (o->otype & O_NEGOK) != 0, o->ovar);
 			}
-			if (o->otype & O_UNSUPPORTED)
-				break;
-			getnumc(&s, printopt, (o->otype & O_NEGOK) != 0, o->ovar);
 			break;
 		}
 		/*
@@ -765,6 +780,13 @@ public void init_unsupport(void)
 		{
 			s += 2;
 			opt = (*s == '\0') ? NULL : findopt_name(&s, NULL, NULL);
+			if (*s != '\0' && *s != ' ' && *s != '\t')
+			{
+				/* Skip unknown/ambiguous long option name. */
+				opt = NULL;
+				while (*s != '\0' && *s != ' ' && *s != '\t')
+					s++;
+			}
 		} else /* short (single-char) option */
 		{
 			if (*s == '-') s++;

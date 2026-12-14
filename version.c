@@ -1147,7 +1147,31 @@ v715            Treat LESS_SHELL_LINES<=0 as 0; fix crash on bad mouse report;
                 fix int overflow with %W or %Q; fix zero divide with %Q;
                 fix buf overflow printing large negative number; fix search
                 with overstruck UTF-8 char; fix click on OSC8 links with double-
-                width chars.
+                width chars; fix divide by zero using %D; fix dropped .lesskey
+                file when LESSSKEY_CONTENT uses ${...}; fix negative shift
+                using ESC-RIGHTARROW; fix search with --no-search-header-lines
+                and -n; fix bugs searching for offscreen pattern in long line;
+                fix missing search mark in status column when scrolling back;
+                fix terminal deinit without init; fix file leak; fix running
+                LESSOPEN script more than once; fix missing color changes;
+                fix use-after-free saving file marks; fix use-after-free in
+                SIGINT; don't alloc memory from signal handler; fix hang with
+                ESC-} and --status-line; fix bad display with malformed escape
+                sequence; fix bad display when shift colored text with
+                overstrike; fix bad OSC 8 link with shifted multibyte chars;
+                fix OSC8 underlining with malformed escape sequence; fix hang
+                with bad chars in LESSANSIOSCALLOW; fix filtering with
+                --no-search-header-columns if TAB in header column; fix bugs
+                in ^S searching; fix searching with more than 5 parentheses;
+                don't let SIGINT in pipe cmd kill less; %g adds "./" to name;
+                fix array overflow when resizing screen; fix G with -s;
+                fix --no-paste with multibyte chars; fix bug retaining fraction
+                across cmds; fix issue with cmdbuf strings >2048 bytes; allow
+                -+ and --+ syntax on numeric options; fix unknown option names
+                in LESS_UNSUPPORT; fix invalid search pattern; call numeric
+                option handler if = is not used; ignore SIGINT/SIGQUIT while
+                quitting; fix history file writes; fix loss of settings when
+                exiting help.
 */
 
 char version[] = "715x";

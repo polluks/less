@@ -31,6 +31,7 @@ extern int sc_width, sc_height;
 extern int linenums;
 extern int wscroll;
 extern int quit_on_intr;
+extern lbool quitting;
 extern long jump_sline_fraction;
 
 /*
@@ -55,9 +56,6 @@ static RETSIGTYPE u_interrupt(int type)
 	 */
 	if (kbhit())
 		getkey();
-#endif
-#if HILITE_SEARCH
-	set_filter_pattern(NULL, 0);
 #endif
 	polling_ok();
 	intio();
@@ -134,9 +132,6 @@ static BOOL WINAPI wbreak_handler(DWORD dwCtrlType)
 	case CTRL_C_EVENT:
 	case CTRL_BREAK_EVENT:
 		sigs |= S_INTERRUPT;
-#if HILITE_SEARCH
-		set_filter_pattern(NULL, 0);
-#endif
 		return (TRUE);
 	default:
 		break;
@@ -148,6 +143,9 @@ static BOOL WINAPI wbreak_handler(DWORD dwCtrlType)
 static RETSIGTYPE terminate(int type)
 {
 	(void) type;
+	/* If we're already quitting, let that finish. */
+	if (quitting)
+		return;
 	quit(15);
 }
 
@@ -161,16 +159,56 @@ static void sigusr(constant char *var)
 	if (isnullenv(cmd))
 		return;
 	ungetsc(cmd);
-	intio();
 }
 
 static RETSIGTYPE sigusr1(int type)
 {
 	(void) type;
 	LSIGNAL(SIGUSR1, sigusr1);
-	sigusr("LESS_SIGUSR1");
+	sigs |= S_USR1;
+	intio();
 }
 #endif
+
+/*
+ * Restore signals to defaults.
+ * If keep_intr is set, leave the SIGINT and SIGQUIT handlers unchanged.
+ */
+static void default_signals(lbool keep_intr)
+{
+	if (!keep_intr)
+	{
+#if MSDOS_COMPILER==WIN32C
+		SetConsoleCtrlHandler(wbreak_handler, FALSE);
+#else
+		(void) LSIGNAL(SIGINT, SIG_DFL);
+#endif
+#ifdef SIGQUIT
+		(void) LSIGNAL(SIGQUIT, SIG_DFL);
+#endif
+	}
+#ifdef SIGTSTP
+	(void) LSIGNAL(SIGTSTP, SIG_DFL);
+#endif
+#ifdef SIGWINCH
+	(void) LSIGNAL(SIGWINCH, SIG_IGN);
+#endif
+#ifdef SIGWIND
+	(void) LSIGNAL(SIGWIND, SIG_IGN);
+#endif
+#ifdef SIGTERM
+	(void) LSIGNAL(SIGTERM, SIG_DFL);
+#endif
+#ifdef SIGHUP
+	(void) LSIGNAL(SIGHUP, SIG_DFL);
+#endif
+#ifdef SIGALRM
+	(void) LSIGNAL(SIGALRM, SIG_DFL);
+#endif
+#ifdef SIGUSR1
+	(void) LSIGNAL(SIGUSR1, SIG_DFL);
+#endif
+}
 
 /*
  * Set up the signal handlers.
@@ -213,40 +251,26 @@ public void init_signals(lbool on)
 #endif
 	} else
 	{
-		/*
-		 * Restore signals to defaults.
-		 */
-#if MSDOS_COMPILER==WIN32C
-		SetConsoleCtrlHandler(wbreak_handler, FALSE);
-#else
-		(void) LSIGNAL(SIGINT, SIG_DFL);
-#endif
-#ifdef SIGTSTP
-		(void) LSIGNAL(SIGTSTP, SIG_DFL);
-#endif
-#ifdef SIGWINCH
-		(void) LSIGNAL(SIGWINCH, SIG_IGN);
-#endif
-#ifdef SIGWIND
-		(void) LSIGNAL(SIGWIND, SIG_IGN);
-#endif
-#ifdef SIGQUIT
-		(void) LSIGNAL(SIGQUIT, SIG_DFL);
-#endif
-#ifdef SIGTERM
-		(void) LSIGNAL(SIGTERM, SIG_DFL);
-#endif
-#ifdef SIGHUP
-		(void) LSIGNAL(SIGHUP, SIG_DFL);
-#endif
-#ifdef SIGALRM
-		(void) LSIGNAL(SIGALRM, SIG_DFL);
-#endif
-#ifdef SIGUSR1
-		(void) LSIGNAL(SIGUSR1, SIG_DFL);
-#endif
+		default_signals(FALSE);
 	}
 }
+
+#if !MSDOS_COMPILER
+/*
+ * Set signal handlers for use while piping data to a shell command.
+ * Like init_signals(FALSE), but the command receives keyboard signals too;
+ * less should not die from them, but an interrupt should stop sending
+ * data to the command.
+ */
+public void init_pipe_signals(void)
+{
+	(void) LSIGNAL(SIGINT, u_interrupt);
+#ifdef SIGQUIT
+	(void) LSIGNAL(SIGQUIT, SIG_IGN);
+#endif
+	default_signals(TRUE);
+}
+#endif
 
 /*
  * Process any signals we have received.
@@ -310,9 +334,17 @@ public void psignals(void)
 	{
 		if (quit_on_intr)
 			quit(QUIT_INTERRUPT);
+#if HILITE_SEARCH
+		set_filter_pattern(NULL, 0); /* Clear filters */
+#endif
 		getcc_clear();
 #if MSDOS_COMPILER==WIN32C
 		win32_getch_clear();
 #endif
 	}
+#ifdef SIGUSR1
+	/* Do this after S_INTERRUPT so getcc_clear doesn't discard the commands. */
+	if (tsignals & S_USR1)
+		sigusr("LESS_SIGUSR1");
+#endif
 }
