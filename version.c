@@ -1143,7 +1143,7 @@ v713  11/19/26  Flush queued tty input on exit; add --no-underline-header;
 v714  11/23/26  Fix handling of various read/write errors; fix broken UTF-8
                 detection; fix SIGTSTP with LESSOPEN; fix cat mode with
                 --modelines.
-v715            Treat LESS_SHELL_LINES<=0 as 0; fix crash on bad mouse report;
+v715  12/17/26  Treat LESS_SHELL_LINES<=0 as 0; fix crash on bad mouse report;
                 fix int overflow with %W or %Q; fix zero divide with %Q;
                 fix buf overflow printing large negative number; fix search
                 with overstruck UTF-8 char; fix click on OSC8 links with double-
@@ -1171,7 +1171,36 @@ v715            Treat LESS_SHELL_LINES<=0 as 0; fix crash on bad mouse report;
                 in LESS_UNSUPPORT; fix invalid search pattern; call numeric
                 option handler if = is not used; ignore SIGINT/SIGQUIT while
                 quitting; fix history file writes; fix loss of settings when
-                exiting help.
+                exiting help; fix use-after-free with :e; fix use-after-free
+                if cannot re-open current file; fix overflow in TAB completion;
+                fix hang if -z is in LESS_UNSUPPORT; _O then -o does not ask
+                to overwrite file; fix buffer overflow on :e if name ends with
+                backslash; fix LESSOPEN with "||-" and no output; fix bad line
+                numbers with unterminated lines; fix bad display re-editing
+                /proc file; fix lesskey "extra" string handling; fix bad
+                wrapping with --wordwrap if spaces inside an escape sequence;
+                fix OSC8 link at right margin with -SR; fix corrupted output
+                after interrupted write; fix search hilite after multibyte char;
+                fix dup header lines after G in short file; fix '' putting file
+                at wrong position; make F update if file is truncated; fix
+                history file not created; make pipe command use $SHELL; don't
+                print raw control chars in ! and | cmds; with -R, don't send
+                unsafe escape sequences to terminal; safer create of history
+                file; disallow "glob" if "shell" is disallowed; quote shell
+                metachars with single quotes not -" quotes; don't write bad
+                filename to history file; fix crash if tty returns error while
+                quitting; fix failed search on surrogate or high chars; fix
+                buffer overflow with unterminated ${...}; ' cmd should not open
+                a new file if "examine" is disallowed; -! and -+ should not
+                toggle non-toggleable options; fix crash with bad "cm" cap;
+                fix omitted chars with non-UTF-8 charset; fix error using
+                LESSOPEN and tcsh on filename with !; fix shell-quoting of
+                newline in csh; fix hang with ^C while entering pipe line number;
+                fix sending disallowed or large OSC sequences to terminal;
+                fix search with UTF-8 chars in OSC 8 sequence; discard extra
+                string after running disallowed lesskey command; fix search in
+                help while filtering; fix print raw escape sequence if
+                backspace follows zero-width char.
 */
 
-char version[] = "715x";
+char version[] = "715";

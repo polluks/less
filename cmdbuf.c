@@ -79,16 +79,16 @@ struct mlist
 /*
  * These are the various command histories that exist.
  */
-struct mlist mlist_search =  
+static struct mlist mlist_search =
 	{ &mlist_search,  &mlist_search,  &mlist_search,  NULL, 0 };
 public void *ml_search = (void *) &mlist_search;
 
-struct mlist mlist_examine = 
+static struct mlist mlist_examine =
 	{ &mlist_examine, &mlist_examine, &mlist_examine, NULL, 0 };
 public void *ml_examine = (void *) &mlist_examine;
 
 #if SHELL_ESCAPE || PIPEC
-struct mlist mlist_shell =   
+static struct mlist mlist_shell =
 	{ &mlist_shell,   &mlist_shell,   &mlist_shell,   NULL, 0 };
 public void *ml_shell = (void *) &mlist_shell;
 #endif
@@ -1183,6 +1183,7 @@ static int cmd_complete(int action)
 			free(tk_text);
 			tk_text = NULL;
 		}
+		in_completion = FALSE;
 		if (curr_cmdflags & CF_OPTION)
 			init_opt_compl();
 		else
@@ -1354,7 +1355,8 @@ static int cmd_char2(char c, lbool stay_in_completion)
 		 * Insert the char, even if it is a line-editing char.
 		 */
 		literal = FALSE;
-		return (cmd_ichar(cmd_mbc_buf, len));
+		if (!is_ignoring_input(A_INVALID))
+			return (cmd_ichar(cmd_mbc_buf, len));
 	}
 
 	/*
@@ -1473,6 +1475,22 @@ static int mlist_size(struct mlist *ml)
 }
 
 /*
+ * Get the name of the history file in the directory named by an
+ * environment variable.  If we're going to write the file,
+ * the directory must exist.
+ */
+static char * histfile_in_envdir(constant char *var, lbool must_exist)
+{
+	constant char *dir = lgetenv(var);
+
+	if (isnullenv(dir))
+		return (NULL);
+	if (!must_exist && !is_dir(dir))
+		return (NULL);
+	return (dirfile(dir, &LESSHISTFILE[1], must_exist));
+}
+
+/*
  * Get the name of the history file.
  */
 static char * histfile_find(lbool must_exist)
@@ -1485,7 +1503,7 @@ static char * histfile_find(lbool must_exist)
 	if (isnullenv(home))
 		home = lgetenv("INIT");
 #endif
-	name = dirfile(lgetenv("XDG_STATE_HOME"), &LESSHISTFILE[1], must_exist);
+	name = histfile_in_envdir("XDG_STATE_HOME", must_exist);
 	if (name == NULL)
 	{
 		char *dir = dirfile(home, ".local/state", TRUE);
@@ -1496,7 +1514,7 @@ static char * histfile_find(lbool must_exist)
 		}
 	}
 	if (name == NULL)
-		name = dirfile(lgetenv("XDG_DATA_HOME"), &LESSHISTFILE[1], must_exist);
+		name = histfile_in_envdir("XDG_DATA_HOME", must_exist);
 	if (name == NULL)
 		name = dirfile(home, LESSHISTFILE, must_exist);
 	return (name);
@@ -1742,6 +1760,36 @@ static void make_file_private(FILE *f)
 #endif
 }
 
+#if CMD_HISTORY
+/*
+ * Create a new temporary file for writing.
+ * The file must not already exist; in particular, we must not write
+ * through a symlink that someone else has placed at tempname.
+ */
+static FILE * create_tempfile(constant char *tempname)
+{
+#if defined(O_CREAT) && defined(O_EXCL)
+	int fd;
+	FILE *f;
+
+	/* Remove any leftover temp file (or symlink) from an earlier session. */
+	remove(tempname);
+	fd = open(tempname, O_WRONLY|O_CREAT|O_EXCL, 0600);
+	if (fd < 0)
+		return NULL;
+	f = fdopen(fd, "w");
+	if (f == NULL)
+	{
+		close(fd);
+		remove(tempname);
+	}
+	return f;
+#else
+	return fopen(tempname, "w");
+#endif
+}
+#endif /* CMD_HISTORY */
+
 /*
  * Does the history file need to be updated?
  */
@@ -1782,7 +1830,7 @@ public void save_cmdhist(void)
 	if (histname == NULL)
 		return;
 	tempname = make_tempname(histname);
-	fout = fopen(tempname, "w");
+	fout = create_tempfile(tempname);
 	if (fout != NULL)
 	{
 		make_file_private(fout);

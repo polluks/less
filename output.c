@@ -13,6 +13,12 @@
  */
 
 #include "less.h"
+#if HAVE_ERRNO_H
+#include <errno.h>
+#endif
+#if MUST_DEFINE_ERRNO
+extern int errno;
+#endif
 #if MSDOS_COMPILER==WIN32C
 #include "windows.h"
 #ifndef COMMON_LVB_UNDERSCORE
@@ -25,18 +31,14 @@ public lbool prompting = FALSE;
 static lbool need_clr = FALSE;
 
 extern int sigs;
-extern int sc_width;
-extern int so_s_width, so_e_width;
 extern lbool is_tty;
 extern int oldbot;
 extern int utf_mode;
 extern int status_col;
 extern int status_line;
-extern int hilite_target;
 extern int use_color;
 extern char intr_char;
 extern lbool term_init_ever;
-extern int pr_type;
 extern lbool in_raw_mode;
 
 #if MSDOS_COMPILER==WIN32C || MSDOS_COMPILER==BORLANDC || MSDOS_COMPILER==DJGPPC
@@ -463,11 +465,30 @@ public void flush(void)
 #endif
 #endif
 
-	if (write(outfd, obuf, n) != (ssize_t) n)
 	{
-		if (!is_tty && outfd == 1)
-			quit(QUIT_ERROR);
-		screen_trashed();
+		/*
+		 * A write may be cut short (for example by a signal).
+		 * Keep writing so that we don't drop the rest of the buffer,
+		 * which might leave a partial escape sequence on the screen.
+		 */
+		constant char *p = obuf;
+		while (n > 0)
+		{
+			ssize_t w = write(outfd, p, n);
+			if (w <= 0)
+			{
+#ifdef EINTR
+				if (w < 0 && errno == EINTR)
+					continue;
+#endif
+				if (!is_tty && outfd == 1)
+					quit(QUIT_ERROR);
+				screen_trashed();
+				break;
+			}
+			p += w;
+			n -= (size_t) w;
+		}
 	}
 }
 

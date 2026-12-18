@@ -161,7 +161,6 @@ static int flash_created = 0;
 #define SET_FG_COLOR(fg)        textcolor(fg)
 #define SET_BG_COLOR(bg)        textbackground(bg)
 #define SETCOLORS(fg,bg)        { SET_FG_COLOR(fg); SET_BG_COLOR(bg); }
-extern int sc_height;
 #endif
 
 #if MSDOS_COMPILER==WIN32C
@@ -213,7 +212,6 @@ static int sy_bg_color;
 public int sgr_mode;            /* Honor ANSI sequences rather than using above */
 #if MSDOS_COMPILER==WIN32C
 static DWORD init_console_output_mode;
-extern DWORD init_console_input_mode;
 extern DWORD curr_console_input_mode;
 extern DWORD base_console_input_mode;
 extern DWORD mouse_console_input_mode;
@@ -974,6 +972,8 @@ public void scrsize(void)
 	}
 	if (sc_height <= 0)
 		sc_height = DEF_SC_HEIGHT;
+	else if (sc_height < 2)
+		sc_height = 2; /* need at least one text line plus the prompt line */
 
 	if (sys_width > 0)
 		sc_width = sys_width;
@@ -1432,11 +1432,14 @@ public constant char * special_key_str(int key)
 #if !MSDOS_COMPILER
 static constant char *ltgoto(constant char *cap, int col, int line)
 {
+	constant char *s;
 #if USE_TERMINFO
-	return LTPARM2(cap, line, col);
+	s = LTPARM2(cap, line, col);
 #else
-	return tgoto(cap, col, line);
+	s = tgoto(cap, col, line);
 #endif
+	/* tparm returns NULL for an invalid string (eg. "%p1%s"). */
+	return (s == NULL) ? "" : s;
 }
 #endif /* MSDOS_COMPILER */
 
@@ -1680,7 +1683,7 @@ static void get_term_info(void)
 	}
 
 	sc_move = ltgetstr("cup", "cm", &sp);
-	if (sc_move == NULL || *sc_move == '\0')
+	if (sc_move == NULL || *sc_move == '\0' || *ltgoto(sc_move, 0, 0) == '\0')
 	{
 		/*
 		 * This is not an error here, because we don't 

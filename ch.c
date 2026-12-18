@@ -60,6 +60,7 @@ struct filestate {
 	BLOCKNUM block;
 	size_t offset;
 	POSITION fsize;
+	POSITION logpos; /* end of data already written to the log file */
 };
 
 #define ch_bufhead      thisfile->buflist.next
@@ -125,7 +126,7 @@ extern int sigs;
 extern int follow_mode;
 extern lbool waiting_for_data;
 extern constant char *help_data;
-extern constant int size_help_data;
+extern int size_help_data;
 extern IFILE curr_ifile;
 #if LOGFILE
 extern int logfile;
@@ -292,8 +293,16 @@ static int ch_get(void)
 		} else
 		{
 			if (ch_file < 0)
-				return (EOI);
-			n = iread(ch_file, &bp->data[bp->datasize], LBUFSIZE - bp->datasize);
+			{
+				/*
+				 * A LESSOPEN pipe that was closed at EOF.
+				 * Treat it like a read at EOF, so we restore ch_fsize
+				 * (which ch_flush may have forgotten when the file was
+				 * re-edited) and wait as usual if ignore_eoi is set.
+				 */
+				n = 0;
+			} else
+				n = iread(ch_file, &bp->data[bp->datasize], LBUFSIZE - bp->datasize);
 		}
 
 		read_again = FALSE;
@@ -323,8 +332,13 @@ static int ch_get(void)
 		 */
 		if (secure_allow(SF_LOGFILE))
 		{
-			if (logfile >= 0 && n > 0)
-				write_logfile(&bp->data[bp->datasize], (size_t) n);
+			/* Write only data not already logged. */
+			if (logfile >= 0 && n > 0 && ch_fpos + n > thisfile->logpos)
+			{
+				size_t skip = (thisfile->logpos > ch_fpos) ? (size_t) (thisfile->logpos - ch_fpos) : 0;
+				write_logfile(&bp->data[bp->datasize + skip], (size_t) n - skip);
+				thisfile->logpos = ch_fpos + n;
+			}
 		}
 #endif
 
@@ -340,7 +354,7 @@ static int ch_get(void)
 			if (!read_again)
 			{
 				ch_fsize = pos;
-				if ((ch_flags & (CH_POPENED|CH_KEEPOPEN)) == CH_POPENED)
+				if ((ch_flags & CH_POPENED) && ch_file >= 0)
 				{
 					/*
 					 * ch_file is a pipe from a LESSOPEN child program.
@@ -349,9 +363,10 @@ static int ch_get(void)
 					 * zombie. This also reports any error status from the
 					 * child if -show-preproc-errors is enabled.
 					 */
-					close_pipe(get_altpipe(curr_ifile));
+					FILE *altpipe = get_altpipe(curr_ifile);
 					set_altpipe(curr_ifile, NULL);
 					ch_file = -1;
+					close_pipe(altpipe);
 				}
 			}
 			if (ignore_eoi || read_again)
@@ -370,6 +385,14 @@ static int ch_get(void)
 			{
 				/* screen_trashed=2 causes make_display to reopen the file. */
 				screen_trashed_num(2);
+				return (EOI);
+			}
+			if (ignore_eoi && follow_mode == FOLLOW_DESC &&
+			    (ch_flags & (CH_CANSEEK|CH_NOTRUSTSIZE)) == CH_CANSEEK &&
+			    file_truncated(ch_file, pos))
+			{
+				/* screen_trashed=3 causes make_display to discard buffered data. */
+				screen_trashed_num(3);
 				return (EOI);
 			}
 			if (sigs)
@@ -487,6 +510,7 @@ public void sync_logfile(void)
 			warned = TRUE;
 		}
 	}
+	thisfile->logpos = ch_fpos;
 }
 
 #endif
@@ -742,11 +766,13 @@ public void ch_flush(void)
 	if (thisfile == NULL)
 		return;
 
-	if (!(ch_flags & CH_CANSEEK))
+	if (!(ch_flags & (CH_CANSEEK|CH_NOTRUSTSIZE)))
 	{
 		/*
 		 * If input is a pipe, we don't flush buffer contents,
 		 * since the contents can't be recovered.
+		 * (A CH_NOTRUSTSIZE file is not treated as seekable,
+		 * but we can still seek back to the beginning.)
 		 */
 		ch_fsize = NULL_POSITION;
 		return;
@@ -897,6 +923,7 @@ public void ch_init(int f, int flags, ssize_t nread)
 		thisfile->offset = 0;
 		thisfile->file = -1;
 		thisfile->fsize = NULL_POSITION;
+		thisfile->logpos = 0;
 		init_hashtbl();
 		/*
 		 * Try to seek; set CH_CANSEEK if it works.
@@ -913,12 +940,13 @@ public void ch_init(int f, int flags, ssize_t nread)
 	 */
 	ch_fsize = (flags & CH_HELPFILE) ? size_help_data : filesize(ch_file);
 
-	if (ch_fsize == 0 && nread > 0)
+	if (ch_fsize == 0 && nread > 0 && (ch_flags & CH_CANSEEK))
 	{
 		/*
 		 * This is a kludge to workaround a Linux kernel bug: files in some
 		 * pseudo filesystems like /proc and tracefs have a size of 0 according
 		 * to fstat() but have readable data.
+		 * (If the file can't seek, ch_flush will treat it as a pipe anyway.)
 		 */
 		ch_flags |= CH_NOTRUSTSIZE;
 	}
@@ -936,10 +964,12 @@ public void ch_close(void)
 	if (thisfile == NULL)
 		return;
 
-	if ((ch_flags & (CH_CANSEEK|CH_POPENED|CH_HELPFILE)) && !(ch_flags & CH_KEEPOPEN))
+	if ((ch_flags & (CH_CANSEEK|CH_POPENED|CH_HELPFILE|CH_NOTRUSTSIZE)) && !(ch_flags & CH_KEEPOPEN))
 	{
 		/*
 		 * We can seek or re-open, so we don't need to keep buffers.
+		 * (A CH_NOTRUSTSIZE file will be re-read from the beginning
+		 * when it is re-opened, so we must not keep its buffers.)
 		 */
 		ch_delbufs();
 	} else

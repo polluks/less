@@ -44,7 +44,7 @@ extern char closequote;
 
 #if LOGFILE
 extern int logfile;
-extern int force_logfile;
+extern lbool force_logfile;
 extern char *namelogfile;
 #endif
 
@@ -344,8 +344,8 @@ static void close_altpipe(IFILE ifile)
 	FILE *altpipe = get_altpipe(ifile);
 	if (altpipe != NULL && !(ch_getflags() & CH_KEEPOPEN))
 	{
-		close_pipe(altpipe);
 		set_altpipe(ifile, NULL);
+		close_pipe(altpipe);
 	}
 }
 
@@ -429,7 +429,13 @@ static int edit_error(constant char *filename, constant char *alt_filename, FILE
 		close_altfile(alt_filename, filename);
 		free((char*)alt_filename); /* FIXME: WTF? */
 	}
-	del_ifile(ifile);
+	/*
+	 * Don't delete the ifile if a caller is holding it
+	 * (e.g. edit_list holding the current file while it opens
+	 * each file in the list); the caller still uses it.
+	 */
+	if (held_ifile(ifile) <= 0)
+		del_ifile(ifile);
 	/*
 	 * Re-open the current file.
 	 */
@@ -479,10 +485,13 @@ public int edit_ifile(IFILE ifile)
 		 */
 		filename = get_filename(ifile);
 		altpipe = get_altpipe(ifile);
-		if (altpipe != NULL)
+		if (altpipe != NULL ||
+		    (strcmp(filename, "-") == 0 && get_filestate(ifile) != NULL))
 		{
 			/*
 			 * File is already open.
+			 * Standard input keeps its filestate even if its LESSOPEN
+			 * pipe was closed at EOF; don't run LESSOPEN on it again.
 			 * chflags and f are not used by ch_init if ifile has 
 			 * filestate which should be the case if we're here. 
 			 * Set them here to avoid uninitialized variable warnings.
@@ -514,7 +523,7 @@ public int edit_ifile(IFILE ifile)
 				chflags |= CH_POPENED;
 				if (strcmp(filename, "-") == 0)
 					chflags |= CH_KEEPOPEN;
-			} else if (strcmp(filename, "-") == 0)
+			} else if (alt_filename == NULL && strcmp(filename, "-") == 0)
 			{
 				/* 
 				 * Use standard input.
@@ -711,13 +720,14 @@ public int edit_ifile(IFILE ifile)
 public int edit_list(char *filelist)
 {
 	IFILE save_ifile;
-	constant char *good_filename;
+	char *good_filename;
 	constant char *filename;
 	char *gfilelist;
 	constant char *gfilename;
 	char *qfilename;
 	struct textlist tl_files;
 	struct textlist tl_gfiles;
+	int r;
 
 	save_ifile = save_curr_ifile();
 	good_filename = NULL;
@@ -738,8 +748,12 @@ public int edit_list(char *filelist)
 		while ((gfilename = forw_textlist(&tl_gfiles, gfilename)) != NULL)
 		{
 			qfilename = shell_unquote(gfilename);
+			/*
+			 * Save a copy of the name, since a later get_ifile
+			 * may replace the ifile's name with a shorter one.
+			 */
 			if (edit(qfilename) == 0 && good_filename == NULL)
-				good_filename = get_filename(curr_ifile);
+				good_filename = save(get_filename(curr_ifile));
 			free(qfilename);
 		}
 		free(gfilelist);
@@ -758,10 +772,13 @@ public int edit_list(char *filelist)
 		 * Trying to edit the current file; don't reopen it.
 		 */
 		unsave_ifile(save_ifile);
+		free(good_filename);
 		return (0);
 	}
 	reedit_ifile(save_ifile);
-	return (edit(good_filename));
+	r = edit(good_filename);
+	free(good_filename);
+	return (r);
 }
 
 /*

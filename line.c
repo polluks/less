@@ -68,6 +68,7 @@ static POSITION line_contig_pos = NULL_POSITION; /* One after last byte processe
 static int end_column;  /* Printable length, accounting for backspaces, etc. */
 static int right_curr;
 static int right_column;
+static lbool right_in_osc8; /* in_osc8_link at right_curr */
 static int overstrike;  /* Next char should overstrike previous char */
 static int last_overstrike = AT_NORMAL;
 static lbool is_null_line;  /* There is no current line */
@@ -274,6 +275,7 @@ static void inc_end_column(int w)
 	{
 		right_column = end_column;
 		right_curr = (int) linebuf.end;
+		right_in_osc8 = in_osc8_link;
 	}
 	end_column += w;
 }
@@ -311,6 +313,19 @@ static void pshift(size_t end)
 }
 
 /*
+ * Clear the leading bytes of the line buffer (before linebuf.print).
+ */
+static void clear_preprint(void)
+{
+	size_t i;
+	for (i = 0;  i < linebuf.print;  i++)
+	{
+		linebuf.buf[i] = '\0';
+		linebuf.attr[i] = 0;
+	}
+}
+
+/*
  * Rewind the line buffer.
  */
 public void prewind(lbool contig)
@@ -329,15 +344,13 @@ public void prewind(lbool contig)
 	}
 	linebuf.print = 6; /* big enough for longest UTF-8 sequence */
 	linebuf.pfx_end = 0;
-	for (linebuf.end = 0; linebuf.end < linebuf.print; linebuf.end++)
-	{
-		linebuf.buf[linebuf.end] = '\0';
-		linebuf.attr[linebuf.end] = 0;
-	}
+	clear_preprint();
+	linebuf.end = linebuf.print;
 
 	end_column = 0;
 	right_curr = 0;
 	right_column = 0;
+	right_in_osc8 = FALSE;
 	cshift = 0;
 	overstrike = 0;
 	last_overstrike = AT_NORMAL;
@@ -469,6 +482,8 @@ public void plinestart(POSITION pos)
 			add_pfx(buf[i], use_color ? AT_COLOR_LINENUM : AT_BOLD);
 		add_pfx(' ', AT_NORMAL);
 	}
+	/* find_linenum or vlinenum may have overwritten pre-print in linebuf. */
+	clear_preprint();
 	/* Leave room for file content even in a narrow terminal. */
 	if (linebuf.pfx_end >= (size_t) sc_width)
 		linebuf.pfx_end = 0;
@@ -618,11 +633,15 @@ public int pwidth(LWCHAR ch, int a, LWCHAR prev_ch, int prev_a)
 
 /*
  * Delete to the previous base character in the line buffer.
+ * Return 0 if there is nothing to delete, or -1 if the previous
+ * base character is part of an escape sequence or binary char.
  */
 static int backc(void)
 {
 	LWCHAR ch;
 	char *p;
+	size_t save_end = linebuf.end;
+	int save_column = end_column;
 
 	if (linebuf.end == 0)
 		return (0);
@@ -634,6 +653,13 @@ static int backc(void)
 		LWCHAR prev_ch;
 		int width;
 		linebuf.end = ptr_diff(p, linebuf.buf);
+		if (linebuf.attr[linebuf.end] & (AT_ANSI|AT_BINARY))
+		{
+			/* Don't overstrike part of an escape sequence or binary char. */
+			linebuf.end = save_end;
+			end_column = save_column;
+			return (-1);
+		}
 		prev_ch = step_char(&p, -1, linebuf.buf);
 		width = pwidth(ch, linebuf.attr[linebuf.end], prev_ch, linebuf.attr[linebuf.end-1]);
 		end_column -= width;
@@ -744,6 +770,16 @@ static lbool valid_osc_type(int otype, lbool content)
 }
 
 /*
+ * Is a char a control char that should not appear inside an OS command?
+ */
+static lbool osc_control_char(LWCHAR ch)
+{
+	if (utf_mode && !is_ascii_char(ch))
+		return (ch >= 0x80 && ch <= 0x9F); /* C1 control */
+	return control_char(ch);
+}
+
+/*
  * Helper function for ansi_step.
  */
 static ansi_state osc_return(struct ansi_state *pansi, osc8_state ostate, ansi_state astate)
@@ -768,9 +804,27 @@ static ansi_state ansi_step2(struct ansi_state *pansi, LWCHAR ch, lbool content)
 	 */
 	switch (pansi->ostate)
 	{
+	case OSC_TYPENUM:
+	case OSC8_PARAMS:
+	case OSC8_URI:
+	case OSC_STRING:
+		/*
+		 * Don't pass control chars (other than the BEL or ESC that
+		 * may start a String Terminator) inside an OS command.
+		 */
+		if (content && ch != '\7' && ch != ESC && osc_control_char(ch))
+			return osc_return(pansi, OSC_END, ANSI_ERR);
+		break;
+	default:
+		break;
+	}
+
+	switch (pansi->ostate)
+	{
 	case OSC_START:
 		if (IS_CSI_START(ch))
-			return osc_return(pansi, OSC_INTRO, ANSI_MID);
+			/* An 8-bit CSI is a complete CSI introducer. */
+			return osc_return(pansi, (ch == CSI) ? OSC_START : OSC_INTRO, ANSI_MID);
 		break;
 	case OSC_INTRO:
 		if (ch == ']')
@@ -778,16 +832,28 @@ static ansi_state ansi_step2(struct ansi_state *pansi, LWCHAR ch, lbool content)
 		if (is_ascii_char(ch) && valid_osc_intro((char) ch, content))
 			return osc_return(pansi, OSC_STRING, ANSI_MID);
 		if (IS_CSI_START(ch))
-			return osc_return(pansi, OSC_INTRO, ANSI_MID);
+			return osc_return(pansi, (ch == CSI) ? OSC_START : OSC_INTRO, ANSI_MID);
 		/* ESC not followed by bracket; restart. */
 		pansi->ostate = OSC_START;
+		if (ch == '[')
+			return ANSI_MID;
+		/*
+		 * Other than an OS command, the only escape sequence we pass
+		 * from the file is a CSI (ESC [). Don't pass other sequences,
+		 * even if their chars are in LESSANSIMIDCHARS.
+		 */
+		if (content)
+			return ANSI_ERR;
 		break;
 	case OSC_TYPENUM:
 		if (ch >= '0' && ch <= '9')
 		{
 			if (ckd_mul(&pansi->otype, pansi->otype, 10) ||
 			    ckd_add(&pansi->otype, pansi->otype, ch - '0'))
+			{
+				pansi->otype = UINT_MAX;
 				return osc_return(pansi, OSC_STRING, ANSI_MID);
+			}
 			return osc_return(pansi, OSC_TYPENUM, ANSI_MID);
 		}
 		if (ch == ';')
@@ -796,7 +862,7 @@ static ansi_state ansi_step2(struct ansi_state *pansi, LWCHAR ch, lbool content)
 		if (IS_CSI_START(ch))
 			return osc_return(pansi, OSC_STRING_CSI, ANSI_MID);
 		if (ch == '\7')
-			return osc_return(pansi, OSC_END, ANSI_END);
+			return osc_return(pansi, OSC_END, valid_osc_type(pansi->otype, content) ? ANSI_END : ANSI_ERR);
 		return osc_return(pansi, OSC_STRING, ANSI_MID);
 	case OSC8_PARAMS:
 		if (ch == ';')
@@ -857,6 +923,14 @@ public void ansi_done(struct ansi_state *pansi)
 }
 
 /*
+ * Are we in the middle of an ANSI escape sequence?
+ */
+public lbool line_in_ansi(void)
+{
+	return (line_ansi != NULL);
+}
+
+/*
  * Will w characters in attribute a fit on the screen?
  */
 static lbool fits_on_screen(int w, int a)
@@ -880,7 +954,7 @@ static int store_char(LWCHAR ch, int a, constant char *rep, POSITION pos)
 	int w;
 	size_t i;
 	size_t replen;
-	char cs;
+	char repbuf[MAX_UTF_CHAR_LEN];
 	int ov;
 	lbool need_shift;
 
@@ -945,13 +1019,16 @@ static int store_char(LWCHAR ch, int a, constant char *rep, POSITION pos)
 
 	if (rep == NULL)
 	{
-		cs = (char) ch;
-		rep = &cs;
+		repbuf[0] = (char) ch;
 		replen = 1;
 	} else
 	{
-		replen = (size_t) utf_len(rep[0]); /*{{type-issue}}*/
+		replen = utf_mode ? (size_t) utf_len(rep[0]) : 1; /*{{type-issue}}*/
+		/* Make a copy since rep may point into linebuf (when overstriking),
+		 * which add_linebuf may change. */
+		memcpy(repbuf, rep, replen);
 	}
+	rep = repbuf;
 
 	if (cshift == hshift)
 	{
@@ -1339,7 +1416,14 @@ static int store_bs(LWCHAR ch, constant char *rep, POSITION pos)
 	else if (proc_backspace == OPT_OFF && bs_mode == BS_NORMAL)
 		STORE_CHAR(ch, AT_NORMAL, NULL, pos);
 	else if (proc_backspace == OPT_ON || (bs_mode == BS_SPECIAL && proc_backspace == OPT_OFF))
+	{
 		overstrike = backc();
+		if (overstrike < 0)
+		{
+			overstrike = 0;
+			STORE_PRCHAR('\b', pos);
+		}
+	}
 	return 0;
 }
 
@@ -1424,15 +1508,10 @@ static int do_append(LWCHAR ch, constant char *rep, POSITION pos)
 			overstrike = 0;
 	}
 
-	if (is_omit_char(ch))
+	if (utf_mode && is_omit_char(ch))
 	{
 		if (bs_mode == BS_CONTROL)
-		{
-			if (utf_mode)
-				STORE_STRING(prutfchar(ch), AT_BINARY, pos);
-			else
-				STORE_PRCHAR(ch, pos);
-		}
+			STORE_STRING(prutfchar(ch), AT_BINARY, pos);
 		return (0); /* omit the character. */
 	}
 	if (ch == '\t')
@@ -1483,12 +1562,14 @@ static void add_attr_normal(void)
 	{
 		switch (line_ansi->ostate)
 		{
-		case OSC_START:
 		case OSC_END:
 			break;
 		default:
-			/* We're in an unterminated OSC sequence; remove it. */
+			/* We're in an unterminated sequence; remove it. */
 			remove_ansi();
+			/* Don't let pshift copy the removed chars to the next line. */
+			if (linebuf.prev_end > linebuf.end)
+				linebuf.prev_end = linebuf.end;
 			break;
 		}
 		ansi_done(line_ansi);
@@ -1532,6 +1613,20 @@ public void pdone(lbool endline, lbool chopped, lbool forw, lbool full_pad)
 			/* We've already written in the rightmost char. */
 			end_column = right_column;
 			linebuf.end = (size_t) right_curr;
+			/*
+			 * We've discarded everything after right_curr,
+			 * possibly including an OSC 8 sequence that ends a link,
+			 * so restore the link state as of right_curr
+			 * (so add_attr_normal will close the link if necessary).
+			 * Also forget any unfinished escape sequence;
+			 * it was discarded too.
+			 */
+			if (line_ansi != NULL)
+			{
+				ansi_done(line_ansi);
+				line_ansi = NULL;
+			}
+			in_osc8_link = right_in_osc8;
 		}
 		add_attr_normal();
 		while (end_column < sc_width-1 + cshift) 
@@ -1715,8 +1810,8 @@ static int char_columns(LWCHAR ch, LWCHAR prev_ch, int col)
 	}
 	if ((!utf_mode || is_ascii_char(ch)) && control_char(ch))
 		return (int) strlen(prchar(ch));
-	if (is_omit_char(ch))
-		return (bs_mode == BS_CONTROL) ? (int) strlen(utf_mode ? prutfchar(ch) : prchar(ch)) : 0;
+	if (utf_mode && is_omit_char(ch))
+		return (bs_mode == BS_CONTROL) ? (int) strlen(prutfchar(ch)) : 0;
 	if (utf_mode && ctldisp != OPT_ON && is_ubin_char(ch))
 		return (int) strlen(prutfchar(ch));
 	return pwidth(ch, attr, prev_ch, attr);
@@ -1772,6 +1867,8 @@ static void col_vs_pos(POSITION linepos, mutable struct col_pos *cp, POSITION sa
 		if (cp->col >= 0 && col > cp->col && cw > 0) /* found the column we want */
 			break;
 	}
+	if (pansi != NULL)
+		ansi_done(pansi);
 	cp->col = col;
 	cp->pos = chpos;
 }

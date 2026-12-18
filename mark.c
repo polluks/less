@@ -370,6 +370,12 @@ public void gomark(char c, int sline)
 	if (m == &marks[LASTMARK] && !mark_is_set(m))
 		cmark(m, curr_ifile, ch_zero(), jump_sline);
 
+	if (m->m_ifile == NULL_IFILE && !secure_allow(SF_EXAMINE))
+	{
+		/* Don't open a new file if "examine" is not allowed. */
+		error(LM(Command_not_available), NULL_PARG);
+		return;
+	}
 	mark_get_ifile(m);
 
 	/* Save scrpos; if it's LASTMARK it could change in edit_ifile. */
@@ -383,7 +389,7 @@ public void gomark(char c, int sline)
 			return;
 	}
 	if (sline == 0)
-		sline = m->m_scrpos.ln;
+		sline = scrpos.ln;
 	jump_loc(scrpos.pos, sline);
 }
 
@@ -478,6 +484,25 @@ static void cmarkf(struct mark *m, IFILE ifile, POSITION pos, int ln, constant c
 }
 
 /*
+ * Can a mark for this filename be saved in the history file?
+ * The history file is read one line at a time, into a buffer of
+ * size CMDBUF_SIZE, and each line ends at a newline or CR.
+ * So a filename containing a newline or CR, or a line too long to fit
+ * in the buffer, would be read back as more than one line.
+ * That could inject arbitrary lines (eg. shell history) into the file.
+ */
+static lbool can_save_mark(constant char *filename, constant char *ln_str, constant char *pos_str)
+{
+	/* "m X ln pos filename\n" */
+	size_t len = 4 + strlen(ln_str) + 1 + strlen(pos_str) + 1 + strlen(filename) + 1;
+	if (len >= CMDBUF_SIZE)
+		return FALSE;
+	if (strchr(filename, '\n') != NULL || strchr(filename, '\r') != NULL)
+		return FALSE;
+	return TRUE;
+}
+
+/*
  * Save marks to history file.
  */
 public void save_marks(FILE *fout, constant char *hdr)
@@ -515,15 +540,18 @@ public void save_marks(FILE *fout, constant char *hdr)
 		constant char *filename;
 		struct mark *m = &file_marks[i];
 		char pos_str[INT_STRLEN_BOUND(m->m_scrpos.pos) + 2];
+		char ln_str[INT_STRLEN_BOUND(m->m_scrpos.ln) + 2];
 		if (!mark_is_set(m))
 			continue;
 		postoa(m->m_scrpos.pos, pos_str, 10);
+		inttoa(m->m_scrpos.ln, ln_str, 10);
 		filename = m->m_filename;
 		if (filename == NULL)
 			continue;
-		if (strcmp(filename, "-") != 0 && strcmp(filename, FAKE_HELPFILE) != 0)
-			fprintf(fout, "m %c %d %s %s\n",
-				mark_letter(i), m->m_scrpos.ln, pos_str, filename);
+		if (strcmp(filename, "-") != 0 && strcmp(filename, FAKE_HELPFILE) != 0 &&
+		    can_save_mark(filename, ln_str, pos_str))
+			fprintf(fout, "m %c %s %s %s\n",
+				mark_letter(i), ln_str, pos_str, filename);
 	}
 }
 

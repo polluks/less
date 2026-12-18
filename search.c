@@ -34,7 +34,6 @@ extern int hilite_target;
 extern void *ml_search;
 extern POSITION start_attnpos;
 extern POSITION end_attnpos;
-extern int utf_mode;
 extern int sc_width;
 extern int sc_height;
 extern int hshift;
@@ -69,7 +68,7 @@ static POSITION osc8_uri_end = NULL_POSITION;
 static POSITION osc8_text_start = NULL_POSITION;
 static POSITION osc8_text_end = NULL_POSITION;
 char *osc8_uri = NULL;
-constant char *osc8_search_param = NULL;
+static constant char *osc8_search_param = NULL;
 #endif
 
 /*
@@ -1100,8 +1099,11 @@ static void hilite_line(POSITION linepos, constant char *line, size_t line_len, 
 		if (ep[0] > &line[line_off])
 			line_off = ptr_diff(ep[0], line);
 		else if (line_off != line_len)
-			line_off++;
-		else /* end of line */
+		{
+			constant char *p = &line[line_off];
+			step_charc(&p, +1, &line[line_len]);
+			line_off = ptr_diff(p, line);
+		} else /* end of line */
 			break;
 	} while (match_pattern(info_compiled(&search_info), search_info.text,
 			line, line_len, line_off, sp, ep, nsp, 1,
@@ -1711,7 +1713,7 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 		/*
 		 * If any filters are in effect, ignore non-matching lines.
 		 */
-		if (filter_infos != NULL &&
+		if (is_filtering() &&
 		   ((search_type & SRCH_FIND_ALL) ||
 		     prep_startpos == NULL_POSITION ||
 		     linepos < prep_startpos || linepos >= prep_endpos)) {

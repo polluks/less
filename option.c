@@ -169,6 +169,7 @@ public void scan_option(constant char *s, lbool is_env)
 			 */
 			s--;
 			optc = 'z';
+			set_default = FALSE;
 			break;
 		case 'n':
 			if (less_is_more)
@@ -302,13 +303,15 @@ public void scan_option(constant char *s, lbool is_env)
 					*(o->ovar) = o->odefault;
 			} else
 			{
+				int n;
 				if (*s == '\0')
 				{
 					pendopt = o;
 					return;
 				}
-				if (!(o->otype & O_UNSUPPORTED))
-					getnumc(&s, printopt, (o->otype & O_NEGOK) != 0, o->ovar);
+				if (getnumc(&s, printopt, (o->otype & O_NEGOK) != 0, &n) &&
+				    !(o->otype & O_UNSUPPORTED))
+					*(o->ovar) = n;
 			}
 			break;
 		}
@@ -345,7 +348,7 @@ public lbool toggle_option(struct loption *o, lbool lower, constant char *s, int
 		return FALSE;
 	}
 
-	if (how_toggle == OPT_TOGGLE && (o->otype & O_NO_TOGGLE))
+	if (how_toggle != OPT_NO_TOGGLE && (o->otype & O_NO_TOGGLE))
 	{
 		parg.p_string = opt_desc(o);
 		error(LM(Cannot_change_the_X_option), &parg);

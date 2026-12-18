@@ -67,7 +67,14 @@ public void cvt_text(mutable char *odst, constant char *osrc, mutable int *chpos
 		size_t src_pos = ptr_diff(src, osrc);
 		size_t dst_pos = ptr_diff(dst, odst);
 		struct ansi_state *pansi;
+		constant char *csrc = src;
 		ch = step_charc(&src, +1, src_end);
+		if (utf_mode && ((ch >= 0xD800 && ch <= 0xDFFF) || ch > 0x10FFFF))
+		{
+			/* Don't pass invalid or surrogate codepoints to regex library. */
+			src = csrc + 1;
+			ch = (LWCHAR) (unsigned char) *csrc;
+		}
 		if ((ops & CVT_BS) && ch == '\b' && dst > odst)
 		{
 			/* Delete backspace and preceding char. */
@@ -82,7 +89,7 @@ public void cvt_text(mutable char *odst, constant char *osrc, mutable int *chpos
 			{
 				if (ansi_step(pansi, ch) != ANSI_MID)
 					break;
-				ch = (LWCHAR) *src++; /* {{ would step_char work? }} */
+				ch = step_charc(&src, +1, src_end);
 			}
 			ansi_done(pansi);
 		} else

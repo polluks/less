@@ -190,6 +190,108 @@
 
 * Fix loss of some settings when exiting help (github #886).
 
+* Fix possible use-after-free with :e that mentions the same file
+  more than once under different names (github #887).
+
+* Fix possible use-after-free if cannot re-open current file (github #888).
+
+* Fix possible buffer overflow in TAB filename completion (github #889).
+
+* Fix hang if -z is listed in LESS_UNSUPPORT (github #890).
+
+* _O followed by -o does not ask for permission to overwrite an
+  existing file (github #891).
+
+* Fix possible buffer overflow opening a filename ending in backslash
+  when LESSSECURE_ALLOW=examine (github #893).
+
+* Fix LESSOPEN starting with "||-" and producing no output (github #894).
+
+* Fix incorrect line numbers with unterminated lines (github #895).
+
+* Fix corrupted display after re-examining /proc-type file (github #896).
+
+* Fix incorrect handling of "extra" string in lesskey files (github #897).
+
+* With --wordwrap, fix bad wrapping if there are spaces inside an escape
+  sequence (github #898).
+
+* Fix OSC 8 hyperlink which crosses right column when using -S and -R
+  (github #899).
+
+* Fix possible output corruption due to interrupted write.
+
+* Fix incorrect search highlighting if pattern matches zero chars and real
+  match appears after a multibyte char (github #900).
+
+* Fix duplicate header lines displayed after G in short file (github #901).
+
+* Fix '' displaying file at wrong position (github #902).
+
+* Make F mode update if file is truncated (github #903).
+
+* Fix failure to create history file if XDG_STATE_HOME does not exist
+  (github #904).
+
+* Make pipe command (|) use $SHELL to run shell command.
+
+* Make display of shell command in ! and | commands print control chars
+  in printable format (github #907).
+
+* With -R, don't send escape sequences other than CSI and OSC to the
+  terminal.
+
+* When writing history file, remove temp file before creating it.
+
+* On systems that use a shell to glob files, disallow the "glob" feature
+  if the "shell" features is disallowed.
+
+* When running a shell command, use single quotes to quote shell
+  metachars, not the chars set by the -" option.
+
+* Don't write a filename to the history file if it is too long or
+  contains a newline.
+
+* Fix crash if tty returns error while quitting.
+
+* Fix failed search if line contains surrogate or non-Unicode chars.
+
+* Fix buffer overflow with unterminated ${...} in lesskey file
+  (github #909).
+
+* Don't allow ' command to open a new file if "examine" feature is
+  disallowed.
+
+* Don't allow -! and -+ commands to toggle non-toggleable options
+  (github #910).
+
+* Fix crash with malformed termcap "cm" capability (github #911).
+
+* Fix omission of chars with a non-UTF-8 charset (github #912).
+
+* Fix error opening filename containing "!" using LESSOPEN with tcsh
+  (github #914).
+
+* Fix shell-quoting of newline in filenames in csh.
+
+* Fix hang with ^C while entering pipe line number (github #915).
+
+* Fix sending disallowed OSC sequences to terminal if part of the
+  normal OSC sequence is missing (github #916).
+
+* Fix sending disallowed OSC sequences to terminal if the OSC type
+  number is very large (github #920).
+
+* Fix search bug when UTF-8 chars are in an OSC 8 sequence (github #917).
+
+* After attempting to run lesskey command which is disallowed by LESSSECURE,
+  discard any "extra" string (github #918).
+
+* Fix search in help file while filtering (github #919).
+
+* Fix printing of unintended escape sequence if valid escape sequence is
+  followed by zero-width char and backspace (github #921).
+
 ======================================================================
 
 	Major changes between "less" versions 704 and 710

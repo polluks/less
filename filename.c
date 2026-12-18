@@ -87,7 +87,8 @@ public char * shell_unquote(constant char *str)
 		size_t esclen = strlen(esc);
 		while (*str != '\0')
 		{
-			if (esclen > 0 && strncmp(str, esc, esclen) == 0)
+			/* An escape at the end of the string is taken literally. */
+			if (esclen > 0 && strncmp(str, esc, esclen) == 0 && str[esclen] != '\0')
 				str += esclen;
 			*p++ = *str++;
 		}
@@ -142,6 +143,24 @@ static lbool must_quote(char c)
 	return (c == '\n'); 
 }
 
+#if !MSDOS_COMPILER
+/*
+ * Is $SHELL a csh-family shell (csh, tcsh)?
+ */
+static lbool shell_is_csh(void)
+{
+	constant char *sh = lgetenv("SHELL");
+	constant char *base;
+	size_t len;
+
+	if (isnullenv(sh) || shell_coption() == NULL)
+		return FALSE; /* Commands are run by /bin/sh, not $SHELL. */
+	base = last_component(sh);
+	len = strlen(base);
+	return len >= 3 && strcmp(base + len - 3, "csh") == 0;
+}
+#endif
+
 /*
  * Insert a backslash before each metacharacter in a string.
  */
@@ -190,6 +209,7 @@ public char * shell_quoten(constant char *s, size_t slen)
 	constant char *esc = get_meta_escape();
 	size_t esclen = strlen(esc);
 	lbool have_quotes = FALSE;
+	lbool csh = shell_is_csh();
 
 	/*
 	 * Determine how big a string we need to allocate.
@@ -222,7 +242,7 @@ public char * shell_quoten(constant char *s, size_t slen)
 				use_quotes = TRUE;
 			} else if (must_quote(*p))
 			{
-				len += 3; /* open quote + char + close quote */
+				len += csh ? 4 : 3; /* open quote + [backslash] + char + close quote */
 			} else
 			{
 				/*
@@ -257,10 +277,15 @@ public char * shell_quoten(constant char *s, size_t slen)
 				*np++ = *s++;
 			} else if (must_quote(*s))
 			{
-				/* Surround the char with quotes. */
-				*np++ = openquote;
+				*np++ = '\'';
+				/*
+				 * In csh, a newline inside single quotes is an error.
+				 * It must be backslash-escaped inside the quotes.
+				 */
+				if (csh)
+					*np++ = '\\';
 				*np++ = *s++;
-				*np++ = closequote;
+				*np++ = '\'';
 			} else
 			{
 				/* Insert an escape char before the char. */
@@ -595,44 +620,12 @@ public char * readfd(FILE *fd)
 static FILE * shellcmd(constant char *cmd)
 {
 	FILE *fd;
+	char *scmd = shell_cmd_string(cmd);
 
-#if HAVE_SHELL
-	constant char *shell;
-
-	shell = lgetenv("SHELL");
-	if (!isnullenv(shell))
-	{
-		constant char *copt = shell_coption();
-
-		/*
-		 * Read the output of <$SHELL -c cmd>.  
-		 * Escape any metacharacters in the command.
-		 */
-		if (copt == NULL)
-		{
-			fd = popen(cmd, "r");
-		} else
-		{
-			char *esccmd = shell_quote(cmd);
-			if (esccmd == NULL)
-			{
-				error(LM(cannot_quote_command), NULL_PARG);
-				return NULL;
-			} else
-			{
-				size_t len = strlen(shell) + strlen(esccmd) + strlen(copt) + 3;
-				char *scmd = (char *) ecalloc(len, sizeof(char));
-				SNPRINTF3(scmd, len, "%s %s %s", shell, copt, esccmd);
-				fd = popen(scmd, "r");
-				free(scmd);
-				free(esccmd);
-			}
-		}
-	} else
-#endif
-	{
-		fd = popen(cmd, "r");
-	}
+	if (scmd == NULL)
+		return NULL;
+	fd = popen(scmd, "r");
+	free(scmd);
 	/*
 	 * Redirection in `popen' might have messed with the
 	 * standard devices.  Restore binary input mode.
@@ -775,6 +768,8 @@ public char * lglob(constant char *afilename)
 	char *qesc;
 	size_t len;
 
+	if (!secure_allow(SF_SHELL))
+		return (filename);
 	esc = get_meta_escape();
 	if (strlen(esc) == 0)
 		esc = "-";
@@ -1187,12 +1182,96 @@ public lbool curr_ifile_changed(void)
 	less_stat_t st;
 	POSITION curr_pos = ch_tell();
 	int r = less_stat(get_filename(curr_ifile), &st);
+	/* The size of a CH_NOTRUSTSIZE (eg. /proc) file is meaningless. */
 	if (r == 0 && (st.st_ino != curr_ino ||
 		st.st_dev != curr_dev ||
-		(curr_pos != NULL_POSITION && st.st_size < curr_pos)))
+		(curr_pos != NULL_POSITION && !(ch_getflags() & CH_NOTRUSTSIZE) &&
+		 st.st_size < curr_pos)))
 		return (TRUE);
 #endif
 	return (FALSE);
+}
+
+/*
+ * Has the file open on fd been truncated to less than pos bytes?
+ */
+public lbool file_truncated(int fd, POSITION pos)
+{
+#if HAVE_STAT
+	less_stat_t st;
+	if (fd >= 0 && less_fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+	    (POSITION) st.st_size < pos)
+		return (TRUE);
+#endif
+	return (FALSE);
+}
+
+/*
+ * Return the command string to pass to popen to run cmd:
+ * "$SHELL -c cmd" (with cmd quoted) if SHELL is set, else just cmd.
+ * Returns NULL (after printing an error) if cmd cannot be quoted.
+ * The caller must free the returned string.
+ */
+#if HAVE_SHELL
+/*
+ * Quote a string as a single word for /bin/sh.
+ * The command string we build is parsed by /bin/sh (via popen or system),
+ * not by $SHELL, so it must use sh quoting. This doesn't depend on
+ * LESSMETACHARS or LESSMETAESCAPE (which describe $SHELL) or on the charset.
+ */
+static char * sh_quote_arg(constant char *s)
+{
+	constant char *p;
+	char *r;
+	char *q;
+	size_t len = 3; /* open quote, close quote, null */
+
+	for (p = s;  *p != '\0';  p++)
+		len += (*p == '\'') ? 4 : 1;
+	r = q = (char *) ecalloc(len, sizeof(char));
+	*q++ = '\'';
+	for (p = s;  *p != '\0';  p++)
+	{
+		if (*p == '\'')
+		{
+			/* End the quoted string, add an escaped quote, and restart quoting. */
+			*q++ = '\'';
+			*q++ = '\\';
+			*q++ = '\'';
+			*q++ = '\'';
+		} else
+			*q++ = *p;
+	}
+	*q++ = '\'';
+	*q = '\0';
+	return (r);
+}
+#endif
+
+public char * shell_cmd_string(constant char *cmd)
+{
+#if HAVE_SHELL
+	constant char *shell = lgetenv("SHELL");
+	if (!isnullenv(shell))
+	{
+		constant char *copt = shell_coption();
+		if (copt != NULL)
+		{
+			/*
+			 * Run <$SHELL -c cmd>, quoting cmd for /bin/sh.
+			 */
+			size_t len;
+			char *scmd;
+			char *esccmd = sh_quote_arg(cmd);
+			len = strlen(shell) + strlen(esccmd) + strlen(copt) + 3;
+			scmd = (char *) ecalloc(len, sizeof(char));
+			SNPRINTF3(scmd, len, "%s %s %s", shell, copt, esccmd);
+			free(esccmd);
+			return scmd;
+		}
+	}
+#endif
+	return save(cmd);
 }
 
 /*

@@ -23,10 +23,8 @@
 extern int erase_char, erase2_char, kill_char;
 extern int sigs;
 extern int quit_if_one_screen;
-extern lbool one_screen;
 extern int sc_width;
-extern int sc_height;
-extern char *kent;
+extern constant char *kent;
 extern lbool kent_mapped;
 extern int swindow;
 extern int jump_sline;
@@ -830,7 +828,7 @@ static int mca_char(char c)
  */
 static void clear_buffers(void)
 {
-	if (!(ch_getflags() & CH_CANSEEK))
+	if (!(ch_getflags() & (CH_CANSEEK|CH_NOTRUSTSIZE)))
 		return;
 	ch_flush();
 	clr_linenum();
@@ -880,6 +878,14 @@ static void make_display(void)
 			/* Special case used by ignore_eoi: re-open the input file
 			 * and jump to the end of the file. */
 			reopen_curr_ifile();
+			jump_forw();
+		} else if (is_screen_trashed() == 3)
+		{
+			/* Special case used by ignore_eoi: the file was truncated
+			 * in place; discard old data and jump to the end of the file. */
+			clear_buffers();
+			pos_clear(); /* screen positions refer to the old data */
+			soft_eof = NULL_POSITION;
 			jump_forw();
 		}
 		repaint();
@@ -1104,6 +1110,26 @@ public void getcc_clear(void)
 }
 
 /*
+ * A command is not available (refused by LESSSECURE or not compiled in).
+ * Also discard the command's "extra" string, so it is not run as commands:
+ * for some commands (like shell or examine) it is the command's input,
+ * and for others it is commands that expect the refused one to have run.
+ * The extra string was pushed onto the front of the ungot list
+ * just before the command was executed, and nothing has been read since.
+ */
+static void command_not_available(constant char *extra)
+{
+	size_t n;
+
+	if (extra != NULL)
+	{
+		for (n = strlen(extra);  n > 0 && ungot != NULL;  n--)
+			(void) get_ungot(NULL);
+	}
+	error(LM(Command_not_available), NULL_PARG);
+}
+
+/*
  * Get command character.
  * The character normally comes from the keyboard,
  * but may come from ungotten characters
@@ -1243,6 +1269,19 @@ public void ungetsc(constant char *s)
 {
 	while (*s != '\0')
 		ungetcc_back(*s++);
+}
+
+/*
+ * Unget a whole string of command characters, ahead of any
+ * other ungotten chars.
+ * Used for "extra" strings, which must be processed immediately
+ * after the command that produced them.
+ */
+public void ungetsc_front(constant char *s)
+{
+	size_t i = strlen(s);
+	while (i > 0)
+		ungetcc(s[--i]);
 }
 
 /*
@@ -1474,6 +1513,8 @@ static POSITION get_pipe_pos(constant char *mark_msg, constant char *line_msg, m
 	for (;;)
 	{
 		c = getcc();
+		if (sigs)
+			return NULL_POSITION;
 		if (spec_char != '\0' && c == spec_char)
 		{
 			*mark_char = c;
@@ -1675,9 +1716,10 @@ public void commands(void)
 			/*
 			 * If an "extra" string was returned,
 			 * process it as a string of command characters.
+			 * (But the extra string for quit is the exit status.)
 			 */
-			if (extra != NULL)
-				ungetsc(extra);
+			if (extra != NULL && action != A_QUIT)
+				ungetsc_front(extra);
 		}
 		/*
 		 * Clear the cmdbuf string.
@@ -2058,7 +2100,7 @@ public void commands(void)
 				number = 1;
 			osc8_search(SRCH_FORW, NULL, (int) number);
 #else
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 #endif
 			break;
 
@@ -2069,7 +2111,7 @@ public void commands(void)
 				number = 1;
 			osc8_search(SRCH_BACK, NULL, (int) number);
 #else
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 #endif
 			break;
 
@@ -2082,7 +2124,7 @@ public void commands(void)
 				break;
 			}
 #endif
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 			break;
 
 		case A_OSC8_JUMP:
@@ -2090,7 +2132,7 @@ public void commands(void)
 			cmd_exec();
 			osc8_jump();
 #else
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 #endif
 			break;
 
@@ -2102,7 +2144,7 @@ public void commands(void)
 			c = getcc();
 			goto again;
 #else
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 			break;
 #endif
 
@@ -2181,7 +2223,7 @@ public void commands(void)
 				goto again;
 			}
 #endif
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 			break;
 			
 		case A_VISUAL:
@@ -2215,7 +2257,7 @@ public void commands(void)
 				break;
 			}
 #endif
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 			break;
 
 		case A_NEXT_FILE:
@@ -2284,7 +2326,7 @@ public void commands(void)
 					jump_loc(pos, jump_sline);
 			}
 #else
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 #endif
 			break;
 
@@ -2309,7 +2351,7 @@ public void commands(void)
 					jump_loc(pos, jump_sline);
 			}
 #else
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 #endif
 			break;
 
@@ -2330,11 +2372,12 @@ public void commands(void)
 			 */
 			if (ch_getflags() & CH_HELPFILE)
 				break;
-			old_ifile = curr_ifile;
+			old_ifile = save_curr_ifile();
 			new_ifile = getoff_ifile(curr_ifile);
 			cmd_exec();
 			if (new_ifile == NULL_IFILE)
 			{
+				unsave_ifile(old_ifile);
 				lbell();
 				break;
 			}
@@ -2343,6 +2386,7 @@ public void commands(void)
 				reedit_ifile(old_ifile);
 				break;
 			}
+			unsave_ifile(old_ifile);
 			del_ifile(old_ifile);
 			break;
 
@@ -2393,7 +2437,7 @@ public void commands(void)
 				goto again;
 			}
 #endif
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 			break;
 
 		case A_SETMARK:
@@ -2487,7 +2531,7 @@ public void commands(void)
 				goto again;
 			}
 #endif
-			error(LM(Command_not_available), NULL_PARG);
+			command_not_available(extra);
 			break;
 
 		case A_B_BRACKET:

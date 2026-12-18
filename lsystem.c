@@ -33,7 +33,6 @@
 #endif
 
 extern int sigs;
-extern IFILE curr_ifile;
 
 #if HAVE_SYSTEM || HAVE_PIPEC
 static void print_done_msg(constant char* donemsg)
@@ -75,10 +74,10 @@ public void lsystem(constant char *cmd, constant char *donemsg)
 		cmd++;
 	else
 	{
+		PARG parg;
 		clear_bot();
-		putstr("!");
-		putstr(cmd);
-		putstr("\n");
+		parg.p_string = cmd;
+		less_printf("!%s\n", &parg);
 	}
 
 #if MSDOS_COMPILER
@@ -149,22 +148,7 @@ public void lsystem(constant char *cmd, constant char *donemsg)
 		if (*cmd == '\0')
 			p = save(shell);
 		else
-		{
-			constant char *copt = shell_coption();
-			if (copt == NULL)
-				p = save(cmd);
-			else
-			{
-				char *esccmd = shell_quote(cmd);
-				if (esccmd != NULL)
-				{
-					size_t len = strlen(shell) + strlen(esccmd) + strlen(copt) + 3;
-					p = (char *) ecalloc(len, sizeof(char));
-					SNPRINTF3(p, len, "%s %s %s", shell, copt, esccmd);
-					free(esccmd);
-				}
-			}
-		}
+			p = shell_cmd_string(cmd);
 	}
 	if (p == NULL)
 	{
@@ -259,6 +243,8 @@ static int pipe_data(constant char *cmd, POSITION spos, POSITION epos, constant 
 {
 	FILE *f;
 	int c;
+	char *scmd;
+	PARG parg;
 
 	/*
 	 * This is structured much like lsystem().
@@ -271,16 +257,19 @@ static int pipe_data(constant char *cmd, POSITION spos, POSITION epos, constant 
 		error(LM(Cannot_seek_to_start_position), NULL_PARG);
 		return (-1);
 	}
-
-	if ((f = popen(cmd, "w")) == NULL)
+	scmd = shell_cmd_string(cmd);
+	if (scmd == NULL)
+		return (-1);
+	f = popen(scmd, "w");
+	free(scmd);
+	if (f == NULL)
 	{
 		error(LM(Cannot_create_pipe), NULL_PARG);
 		return (-1);
 	}
+	parg.p_string = cmd;
 	clear_bot();
-	putstr("!");
-	putstr(cmd);
-	putstr("\n");
+	less_printf("!%s\n", &parg);
 
 	term_deinit();
 	flush();

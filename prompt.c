@@ -36,7 +36,6 @@ extern POSITION osc8_linepos;
 #endif
 #if EDITOR
 extern constant char *editor;
-extern constant char *editproto;
 #endif
 
 /*
@@ -60,9 +59,9 @@ static constant char more_proto[] =
 
 public char *prproto[3];
 public char *eprproto[3];
-public char constant *eqproto = e_proto;
-public char constant *hproto = h_proto;
-public char constant *wproto = w_proto;
+public char *eqproto;
+public char *hproto;
+public char *wproto;
 
 static char message[PROMPT_SIZE];
 static char *mp;
@@ -285,6 +284,7 @@ static void protochar(char c, int where)
 	LINENUM last_linenum;
 	IFILE h;
 	char *s;
+	constant char *fn;
 
 #undef  PAGE_NUM
 #define PAGE_NUM(linenum)  ((((linenum) - 1) / (sc_height - header_lines - 1)) + 1)
@@ -340,12 +340,18 @@ static void protochar(char c, int where)
 		ap_estr(last_component(get_filename(curr_ifile)), TRUE);
 		break;
 	case 'g': /* Shell-escaped file name */
-		s = shell_quote(get_filename(curr_ifile));
+		fn = get_filename(curr_ifile);
+		s = shell_quote(fn);
 		if (s == NULL)
 			ap_quest();
 		else
 		{
-			if (strncmp(s, PATHNAME_SEP, strlen(PATHNAME_SEP)) != 0)
+			/*
+			 * Prepend "./" to a name that a command (such as
+			 * the editor) might mistake for an option.
+			 * But plain "-" is standard input, not a file.
+			 */
+			if ((fn[0] == '-' || fn[0] == '+') && strcmp(fn, "-") != 0)
 			{
 				ap_char('.');
 				ap_str(PATHNAME_SEP);
