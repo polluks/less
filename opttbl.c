@@ -367,7 +367,7 @@ static struct loption option[] =
 	{ 'K', &K__optname,
 		O_BOOL, OPT_OFF, &quit_on_intr, NULL,
 		{
-			LM_Dont_quit_if_end_of_file_on_first_screen,
+			LM_Interrupt_returns_to_prompt,
 			LM_Interrupt_exits_less,
 			LM_NULL
 		},
@@ -432,7 +432,7 @@ static struct loption option[] =
 		{ NULL, NULL, NULL }
 	},
 	{ 'r', &r_optname,
-		O_TRIPLE|O_REPAINT, OPT_OFF, &ctldisp, NULL,
+		O_TRIPLE|O_REPAINT|O_HL_REPAINT, OPT_OFF, &ctldisp, NULL,
 		{
 			LM_Display_control_characters_as_caret,
 			LM_Display_control_characters_directly,
@@ -709,7 +709,7 @@ static struct loption option[] =
 		{ NULL, NULL, NULL }
 	},
 	{ OLETTER_NONE, &header_optname,
-		O_STRING|O_REPAINT, 0, NULL, opt_header,
+		O_STRING|O_REPAINT|O_HL_REPAINT, 0, NULL, opt_header,
 		{ LM_Header_lines, LM_d_comma, LM_NULL },
 		{ NULL, NULL, NULL }
 	},

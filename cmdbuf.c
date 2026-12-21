@@ -883,7 +883,7 @@ static int cmd_edit(char c, lbool stay_in_completion)
 		return (CC_OK);
 	case EC_START_PASTE:
 		if (no_paste)
-			pasting = TRUE;
+			start_pasting();
 		return (CC_OK);
 	case EC_END_PASTE:
 		stop_ignoring_input();
@@ -954,6 +954,9 @@ static int cmd_edit(char c, lbool stay_in_completion)
 	case EC_F_COMPLETE:
 	case EC_B_COMPLETE:
 	case EC_EXPAND:
+		/* With --no-paste, don't complete pasted text. */
+		if (pasting)
+			return (CC_OK);
 		return (cmd_complete(action));
 	default:
 		not_in_completion();

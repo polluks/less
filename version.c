@@ -1201,6 +1201,15 @@ v715  12/17/26  Treat LESS_SHELL_LINES<=0 as 0; fix crash on bad mouse report;
                 string after running disallowed lesskey command; fix search in
                 help while filtering; fix print raw escape sequence if
                 backspace follows zero-width char.
+v716  12/20/26  Fix incomplete log file using -o and --modelines; fix search
+                in lines with backspace; fix bad help display with -U; fix
+                bad display on unterminated escape sequence; fix corrupt log
+                file with -o, LESSOPEN and multiple files; fix search with
+                soft hyphen; fix --no-paste allowing chars past newline;
+                fix --modelines not stopping after colon with vi colon set;
+                fix bad term_deinit if -F on short file doesn't exit; make
+                toggling -R or --header redisplay highlights; window resize
+                while waiting for data shouldn't abort search.
 */
 
-char version[] = "715";
+char version[] = "716";

@@ -11,7 +11,7 @@
 
 ======================================================================
 
-	Major changes between "less" versions 710 and 715
+	Major changes between "less" versions 710 and 716
 
 * The binary lesskey file format produced by lesskey(1) is
   no longer supported.
@@ -291,6 +291,30 @@
 
 * Fix printing of unintended escape sequence if valid escape sequence is
   followed by zero-width char and backspace (github #921).
+
+* Fix incomplete log file using -o and --modelines (github #922).
+
+* Fix search in lines containing backspace (github #924).
+
+* Fix bad help display if -U is set (github #925).
+
+* Fix bad display on unterminated escape sequence (github #926).
+
+* Fix corrupt log file using -o with LESSOPEN and multiple files
+  (github #927).
+
+* Fix search with soft hyphen (github #928).
+
+* Fix cases where --no-paste allows pasted chars past a newline.
+
+* Fix --modelines not stopping after colon with vi:set (github #929).
+
+* Terminal not deinitialized if -F on short file doesn't exit
+  immediately (github #930).
+
+* Toggling -R or --header should redisplay highlights (github #931).
+
+* Window resize while waiting for data shouldn't abort search (github #933).
 
 ======================================================================
 

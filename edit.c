@@ -37,6 +37,8 @@ extern IFILE old_ifile;
 extern struct scrpos initial_scrpos;
 extern void *ml_examine;
 extern POSITION soft_eof;
+extern int bs_mode;
+extern int proc_backspace;
 #if SPACES_IN_FILENAMES
 extern char openquote;
 extern char closequote;
@@ -52,6 +54,11 @@ extern char *namelogfile;
 public dev_t curr_dev;
 public ino_t curr_ino;
 #endif
+
+static int save_hshift;
+static int save_bs_mode;
+static int save_proc_backspace;
+static IFILE help_from_ifile = NULL_IFILE;
 
 /*
  * Textlist functions deal with a list of words separated by spaces.
@@ -200,6 +207,8 @@ static void modeline_options(constant char *str, char end_char)
 		opt_len = modeline_option_len(str);
 		modeline_option(str, opt_len);
 		str += opt_len;
+		if (*str == end_char)
+			break;
 		if (*str != '\0')
 			str += 1; /* skip past the separator */
 	}
@@ -254,6 +263,49 @@ static void check_modelines(void)
 			break;
 		check_modeline(line);
 	}
+}
+
+/*
+ * The help file is being opened, replacing ifile (which may be NULL_IFILE).
+ * Save the settings that help changes, and set the ones help needs.
+ */
+static void start_help(IFILE ifile)
+{
+	/*
+	 * If ifile is NULL_IFILE, help may be being reopened after
+	 * end_help(NULL_IFILE); keep the file help was invoked from.
+	 */
+	if (ifile != NULL_IFILE)
+		help_from_ifile = ifile;
+	save_hshift = hshift;
+	hshift = 0;
+	save_bs_mode = bs_mode;
+	bs_mode = BS_SPECIAL;
+	save_proc_backspace = proc_backspace;
+	proc_backspace = OPT_OFF;
+}
+
+/*
+ * The help file is being closed and ifile is about to be opened.
+ * Restore the settings that were saved when the help file was opened.
+ */
+static void end_help(IFILE ifile)
+{
+	bs_mode = save_bs_mode;
+	proc_backspace = save_proc_backspace;
+	if (ifile == NULL_IFILE)
+	{
+		hshift = save_hshift;
+		return;
+	}
+	/*
+	 * Restore the horizontal shift only if we're returning
+	 * to the file from which help was invoked.
+	 * Any other file starts unshifted.
+	 */
+	if (ifile == help_from_ifile)
+		hshift = save_hshift;
+	help_from_ifile = NULL_IFILE;
 }
 
 /*
@@ -468,6 +520,7 @@ public int edit_ifile(IFILE ifile)
 	char *p;
 	PARG parg;
 	ssize_t nread = 0;
+	int ungotchar = -1;
 
 	if (ifile == curr_ifile)
 	{
@@ -506,7 +559,7 @@ public int edit_ifile(IFILE ifile)
 				strcmp(filename, FAKE_EMPTYFILE) == 0)
 				alt_filename = NULL;
 			else
-				alt_filename = open_altfile(filename, &f, &altpipe);
+				alt_filename = open_altfile(filename, &f, &altpipe, &ungotchar);
 
 			open_filename = (alt_filename != NULL) ? alt_filename : filename;
 
@@ -627,6 +680,8 @@ public int edit_ifile(IFILE ifile)
 		 *  you're supposed to have saved curr_ifile yourself,
 		 *  and you'll restore it if necessary.)
 		 */
+		if (was_helpfile)
+			end_help(NULL_IFILE);
 		return (0);
 	}
 
@@ -640,11 +695,10 @@ public int edit_ifile(IFILE ifile)
 	set_altpipe(curr_ifile, altpipe);
 	set_open(curr_ifile); /* File has been opened */
 	get_pos(curr_ifile, &initial_scrpos);
-	ch_init(f, chflags, nread);
-	if (is_tty)
-		check_modelines();
-
-	if (!(chflags & CH_HELPFILE))
+	ch_init(f, chflags, nread, ungotchar);
+	if (chflags & CH_HELPFILE)
+		start_help(was_curr_ifile);
+	else
 	{
 		if (was_curr_ifile != NULL_IFILE)
 			old_ifile = was_curr_ifile;
@@ -672,6 +726,8 @@ public int edit_ifile(IFILE ifile)
 			ungetcc_end_command();
 		}
 	}
+	if (is_tty)
+		check_modelines();
 
 	flush();
 	read_error = FALSE;

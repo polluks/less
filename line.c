@@ -87,6 +87,7 @@ static int attr_swidth(int a);
 static int attr_ewidth(int a);
 static int do_append(LWCHAR ch, constant char *rep, POSITION pos);
 static void resend_last_ansi(POSITION pos);
+static int store_ansi(LWCHAR ch, constant char *rep, POSITION pos);
 
 extern int sigs;
 extern int bs_mode;
@@ -326,6 +327,15 @@ static void clear_preprint(void)
 }
 
 /*
+ * Free the line_ansi structure.
+ */
+static void clear_line_ansi(void)
+{
+	ansi_done(line_ansi);
+	line_ansi = NULL;
+}
+
+/*
  * Rewind the line buffer.
  */
 public void prewind(lbool contig)
@@ -333,6 +343,11 @@ public void prewind(lbool contig)
 	int ax;
 
 	xbuf_reset(&shifted_ansi);
+	if (line_ansi != NULL)
+	{
+		/* Drop escape sequence left unfinished by previous line. */
+		clear_line_ansi();
+	}
 	if (contig)
 	{
 		if (linebuf.prev_end != 0)
@@ -634,7 +649,9 @@ public int pwidth(LWCHAR ch, int a, LWCHAR prev_ch, int prev_a)
 /*
  * Delete to the previous base character in the line buffer.
  * Return 0 if there is nothing to delete, or -1 if the previous
- * base character is part of an escape sequence or binary char.
+ * base character is part of an escape sequence or binary char,
+ * or if there is no previous base character (only zero-width chars
+ * precede the end of the buffer).
  */
 static int backc(void)
 {
@@ -653,7 +670,8 @@ static int backc(void)
 		LWCHAR prev_ch;
 		int width;
 		linebuf.end = ptr_diff(p, linebuf.buf);
-		if (linebuf.attr[linebuf.end] & (AT_ANSI|AT_BINARY))
+		if ((linebuf.attr[linebuf.end] & (AT_ANSI|AT_BINARY)) ||
+		    (linebuf.end < linebuf.print && linebuf.buf[linebuf.end] == '\0'))
 		{
 			/* Don't overstrike part of an escape sequence or binary char. */
 			linebuf.end = save_end;
@@ -687,6 +705,15 @@ public void loadc(void)
 {
 	linebuf.end = saved_line_end;
 	end_column = saved_end_column;
+	if (line_ansi != NULL)
+	{
+		/*
+		 * savec is never called inside an escape sequence, so a sequence in
+		 * progress started after the saved position and has just been discarded.
+		 */
+		in_osc8_link = line_ansi->in_osc8_link_before;
+		clear_line_ansi();
+	}
 }
 
 /*
@@ -1189,8 +1216,15 @@ static int flush_mbc_buf(POSITION pos)
 	int i;
 
 	for (i = 0; i < mbc_buf_index; i++)
-		if (store_prchar((LWCHAR) (unsigned char) mbc_buf[i], pos))
+	{
+		LWCHAR ch = (LWCHAR) (unsigned char) mbc_buf[i];
+		if (line_ansi != NULL)
+		{
+			/* Don't store printable representation inside escape sequence. */
+			store_ansi(ch, NULL, pos);
+		} else if (store_prchar(ch, pos))
 			return mbc_buf_index - i;
+	}
 	return 0;
 }
 
@@ -1340,6 +1374,9 @@ static void remove_ansi(void)
 			break;
 	} while (p > start);
 	*end = ptr_diff(p, start);
+	/* Never back up into the area before linebuf.print. */
+	if (end == &linebuf.end && linebuf.end < linebuf.print)
+		linebuf.end = linebuf.print;
 	xbuf_reset(&last_ansi);
 }
 
@@ -1372,16 +1409,14 @@ static int store_ansi(LWCHAR ch, constant char *rep, POSITION pos)
 			curr_last_ansi = (curr_last_ansi + 1) % NUM_LAST_ANSIS;
 		}
 		xbuf_reset(&last_ansi);
-		ansi_done(line_ansi);
-		line_ansi = NULL;
+		clear_line_ansi();
 		/* After ending an OSC 8 sequence, resend the last SGR sequence to restore color. */
 		if (prev_ostate != OSC_START)
 			resend_last_ansi(pos);
 		break;
 	case ANSI_ERR:
 		remove_ansi();
-		ansi_done(line_ansi);
-		line_ansi = NULL;
+		clear_line_ansi();
 		break;
 	default:
 		break;
@@ -1572,8 +1607,7 @@ static void add_attr_normal(void)
 				linebuf.prev_end = linebuf.end;
 			break;
 		}
-		ansi_done(line_ansi);
-		line_ansi = NULL;
+		clear_line_ansi();
 	}
 	if (ctldisp != OPT_ONPLUS || !is_ansi_end('m'))
 		return;
@@ -1622,10 +1656,7 @@ public void pdone(lbool endline, lbool chopped, lbool forw, lbool full_pad)
 			 * it was discarded too.
 			 */
 			if (line_ansi != NULL)
-			{
-				ansi_done(line_ansi);
-				line_ansi = NULL;
-			}
+				clear_line_ansi();
 			in_osc8_link = right_in_osc8;
 		}
 		add_attr_normal();

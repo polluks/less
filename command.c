@@ -33,8 +33,6 @@ extern int wscroll;
 extern int top_scroll;
 extern lbool ignore_eoi;
 extern int hshift;
-extern int bs_mode;
-extern int proc_backspace;
 extern int show_attn;
 extern int chopline;
 extern POSITION highest_hilite;
@@ -88,10 +86,6 @@ static int optflag;
 static lbool optgetname;
 static POSITION toppos;
 static POSITION bottompos;
-static int save_hshift;
-static int save_bs_mode;
-static int save_proc_backspace;
-static IFILE help_from_ifile = NULL_IFILE;
 static int screen_trashed_value = 0;
 static lbool literal_char = FALSE;
 static lbool ignoring_input = FALSE;
@@ -971,6 +965,16 @@ static void prompt(void)
 	    next_ifile(curr_ifile) == NULL_IFILE)
 		quit(QUIT_OK);
 	quit_if_one_screen = 0; /* only get one chance at this */
+	if (finish_term_init())
+	{
+		/* Repaint on the fully initialized screen. */
+		screen_trashed();
+		make_display();
+		if (hilite_target)
+			draw_target_attn(TRUE);
+		toppos = position(TOP);
+		bottompos = position(BOTTOM_PLUS_ONE);
+	}
 	if (first_cmd_at_prompt != NULL)
 	{
 		ungetsc(first_cmd_at_prompt);
@@ -1110,23 +1114,24 @@ public void getcc_clear(void)
 }
 
 /*
- * A command is not available (refused by LESSSECURE or not compiled in).
- * Also discard the command's "extra" string, so it is not run as commands:
- * for some commands (like shell or examine) it is the command's input,
- * and for others it is commands that expect the refused one to have run.
- * The extra string was pushed onto the front of the ungot list
- * just before the command was executed, and nothing has been read since.
+ * A command is refused.
+ * Discard any pending ungotten chars (such as the command's "extra" string,
+ * an outer extra string or a +cmd), so they are not run as commands:
+ * they may be the refused command's input (as for shell or examine),
+ * or commands that expect the refused one to have run.
  */
-static void command_not_available(constant char *extra)
+static void command_refused(constant char *msg)
 {
-	size_t n;
+	getcc_clear();
+	error(msg, NULL_PARG);
+}
 
-	if (extra != NULL)
-	{
-		for (n = strlen(extra);  n > 0 && ungot != NULL;  n--)
-			(void) get_ungot(NULL);
-	}
-	error(LM(Command_not_available), NULL_PARG);
+/*
+ * A command is not available (refused by LESSSECURE or not compiled in).
+ */
+static void command_not_available(void)
+{
+	command_refused(LM(Command_not_available));
 }
 
 /*
@@ -1453,6 +1458,16 @@ static int forw_loop(int action)
 }
 
 /*
+ * A paste has started in the command line (with --no-paste).
+ * The pasted text is accepted until a newline is pasted
+ * or the command ends.
+ */
+public void start_pasting(void)
+{
+	pasting = TRUE;
+}
+
+/*
  * Ignore subsequent (pasted) input chars.
  */
 public void start_ignoring_input(void)
@@ -1483,7 +1498,11 @@ public lbool is_ignoring_input(int action)
 		stop_ignoring_input();
 #if HAVE_TIME
 	if (get_time() >= ignoring_input_time + MAX_PASTE_IGNORE_SEC)
+	{
+		/* Timed out; this char is not part of the paste. */
 		stop_ignoring_input();
+		return FALSE;
+	}
 #endif
 	/*
 	 * Don't ignore prefix chars so we can parse a full command
@@ -1561,24 +1580,6 @@ static POSITION get_pipe_pos(constant char *mark_msg, constant char *line_msg, m
 #endif /* PIPEC */
 
 /*
- * The help file is being closed and ifile is about to be opened.
- * Restore the settings that were saved when the help file was opened.
- */
-public void end_help(IFILE ifile)
-{
-	bs_mode = save_bs_mode;
-	proc_backspace = save_proc_backspace;
-	/*
-	 * Restore the horizontal shift only if we're returning
-	 * to the file from which help was invoked.
-	 * Any other file starts unshifted.
-	 */
-	if (ifile == help_from_ifile)
-		hshift = save_hshift;
-	help_from_ifile = NULL_IFILE;
-}
-
-/*
  * Main command processor.
  * Accept and execute commands until a quit command.
  */
@@ -1604,6 +1605,14 @@ public void commands(void)
 
 	for (;;)
 	{
+		/*
+		 * If a paste started in a multichar command
+		 * which has ended (e.g. a ^G was pasted),
+		 * ignore the rest of the paste.
+		 * Start the timeout now, when the command ended.
+		 */
+		if (pasting && !ignoring_input)
+			start_ignoring_input();
 		clear_mca();
 		cmd_accept();
 		number = 0;
@@ -1737,6 +1746,11 @@ public void commands(void)
 		case A_START_PASTE:
 			if (no_paste)
 				start_ignoring_input();
+			break;
+
+		case A_END_PASTE:
+			/* End of a paste that we weren't ignoring. */
+			stop_ignoring_input();
 			break;
 
 		case A_DIGIT:
@@ -2100,7 +2114,7 @@ public void commands(void)
 				number = 1;
 			osc8_search(SRCH_FORW, NULL, (int) number);
 #else
-			command_not_available(extra);
+			command_not_available();
 #endif
 			break;
 
@@ -2111,7 +2125,7 @@ public void commands(void)
 				number = 1;
 			osc8_search(SRCH_BACK, NULL, (int) number);
 #else
-			command_not_available(extra);
+			command_not_available();
 #endif
 			break;
 
@@ -2124,7 +2138,7 @@ public void commands(void)
 				break;
 			}
 #endif
-			command_not_available(extra);
+			command_not_available();
 			break;
 
 		case A_OSC8_JUMP:
@@ -2132,7 +2146,7 @@ public void commands(void)
 			cmd_exec();
 			osc8_jump();
 #else
-			command_not_available(extra);
+			command_not_available();
 #endif
 			break;
 
@@ -2144,7 +2158,7 @@ public void commands(void)
 			c = getcc();
 			goto again;
 #else
-			command_not_available(extra);
+			command_not_available();
 			break;
 #endif
 
@@ -2201,13 +2215,6 @@ public void commands(void)
 			if (ch_getflags() & CH_HELPFILE)
 				break;
 			cmd_exec();
-			help_from_ifile = curr_ifile;
-			save_hshift = hshift;
-			hshift = 0;
-			save_bs_mode = bs_mode;
-			bs_mode = BS_SPECIAL;
-			save_proc_backspace = proc_backspace;
-			proc_backspace = OPT_OFF;
 			(void) edit(FAKE_HELPFILE);
 			break;
 
@@ -2223,7 +2230,7 @@ public void commands(void)
 				goto again;
 			}
 #endif
-			command_not_available(extra);
+			command_not_available();
 			break;
 			
 		case A_VISUAL:
@@ -2257,7 +2264,7 @@ public void commands(void)
 				break;
 			}
 #endif
-			command_not_available(extra);
+			command_not_available();
 			break;
 
 		case A_NEXT_FILE:
@@ -2326,7 +2333,7 @@ public void commands(void)
 					jump_loc(pos, jump_sline);
 			}
 #else
-			command_not_available(extra);
+			command_not_available();
 #endif
 			break;
 
@@ -2351,7 +2358,7 @@ public void commands(void)
 					jump_loc(pos, jump_sline);
 			}
 #else
-			command_not_available(extra);
+			command_not_available();
 #endif
 			break;
 
@@ -2401,7 +2408,7 @@ public void commands(void)
 			msg = opt_toggle_disallowed(c);
 			if (msg != NULL)
 			{
-				error(msg, NULL_PARG);
+				command_refused(msg);
 				break;
 			}
 			goto again;
@@ -2437,7 +2444,7 @@ public void commands(void)
 				goto again;
 			}
 #endif
-			command_not_available(extra);
+			command_not_available();
 			break;
 
 		case A_SETMARK:
@@ -2531,7 +2538,7 @@ public void commands(void)
 				goto again;
 			}
 #endif
-			command_not_available(extra);
+			command_not_available();
 			break;
 
 		case A_B_BRACKET:
