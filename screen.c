@@ -77,8 +77,8 @@ extern int fd0;
  * The value of a c_cc entry that disables that special char.
  * This is 0 on some systems (e.g. Linux) but not all (e.g. 0xff on BSD).
  */
-#if defined(_POSIX_VDISABLE) && _POSIX_VDISABLE != -1
-#define TTY_VDISABLE _POSIX_VDISABLE
+#if defined(_POSIX_VDISABLE)
+#define TTY_VDISABLE ((_POSIX_VDISABLE == -1) ? 0 : _POSIX_VDISABLE)
 #else
 #define TTY_VDISABLE 0
 #endif
@@ -190,7 +190,6 @@ static HANDLE con_out_ours = INVALID_HANDLE_VALUE; /* our own */
 HANDLE con_out = INVALID_HANDLE_VALUE;             /* current console */
 
 extern int utf_mode;
-extern lbool quitting;
 static void win32_init_term();
 static void win32_deinit_term();
 
@@ -348,6 +347,7 @@ extern lbool is_tty;
 extern int use_color;
 extern int no_paste;
 extern int wscroll;
+extern lbool quitting;
 #if HILITE_SEARCH
 extern int hilite_search;
 #endif
@@ -583,7 +583,11 @@ public void raw_mode(lbool on)
 #if HAVE_FSYNC
 	fsync(tty);
 #endif
-	tcsetattr(tty, on ? TCSADRAIN : TCSAFLUSH, &s);
+	/*
+	 * Discard any queued input (eg. mouse reports) when quitting,
+	 * so it isn't read by the shell after we exit.
+	 */
+	tcsetattr(tty, quitting ? TCSAFLUSH : TCSADRAIN, &s);
 #if MUST_SET_LINE_DISCIPLINE
 	if (!on)
 	{

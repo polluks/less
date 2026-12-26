@@ -268,6 +268,7 @@ static void exec_mca(void)
 	cbuf = get_cmdbuf();
 	if (cbuf == NULL)
 		return;
+	cmd_accept();
 
 	switch (mca)
 	{
@@ -484,8 +485,10 @@ static int mca_opt_nonfirst_char(char c)
 			 * Got a match.
 			 * Remember the option and
 			 * display the full option name.
+			 * If the name came from TAB completion, stay in completion
+			 * so another TAB goes to the next matching name.
 			 */
-			cmd_reset();
+			cmd_reset_stay_in_completion();
 			mca_opt_toggle();
 			cmd_setstring(oname, !opt_lower);
 		}
@@ -872,20 +875,29 @@ public int is_screen_trashed(void)
 }
 
 /*
+ * If nothing is displayed yet, display starting from initial_scrpos.
+ * This is needed before a command that moves relative to the screen
+ * (such as "j" in a +cmd), which can run before the first prompt
+ * has displayed anything.
+ * Return TRUE if the screen was empty.
+ */
+public lbool make_initial_display(void)
+{
+	if (!empty_screen())
+		return (FALSE);
+	if (initial_scrpos.pos == NULL_POSITION)
+		jump_loc(ch_zero(), 1);
+	else
+		jump_loc(initial_scrpos.pos, initial_scrpos.ln);
+	return (TRUE);
+}
+
+/*
  * Make sure the screen is displayed.
  */
 static void make_display(void)
 {
-	/*
-	 * If nothing is displayed yet, display starting from initial_scrpos.
-	 */
-	if (empty_screen())
-	{
-		if (initial_scrpos.pos == NULL_POSITION)
-			jump_loc(ch_zero(), 1);
-		else
-			jump_loc(initial_scrpos.pos, initial_scrpos.ln);
-	} else if (is_screen_trashed() || !full_screen)
+	if (!make_initial_display() && (is_screen_trashed() || !full_screen))
 	{
 		int save_top_scroll = top_scroll;
 		lbool save_ignore_eoi = ignore_eoi;
@@ -1638,7 +1650,6 @@ public void commands(void)
 		if (pasting && !ignoring_input)
 			start_ignoring_input();
 		clear_mca();
-		cmd_accept();
 		number = 0;
 		fraction = 0;
 		curropt = NULL;

@@ -45,9 +45,10 @@ extern int show_attn;
  */
 static void init_status_col(POSITION base_pos, POSITION disp_pos, POSITION edisp_pos, POSITION eol_pos)
 {
-	int hl_before = (chop_line() && disp_pos != NULL_POSITION) ?
-	    is_hilited_attr(base_pos, disp_pos, TRUE, NULL) : 0;
-	int hl_after = (chop_line() && edisp_pos != NULL_POSITION) ?
+	lbool chopped = (chop_line() || hshift > 0);
+	int hl_before = !chopped ? 0 :
+	    is_hilited_attr(base_pos, (disp_pos != NULL_POSITION) ? disp_pos : eol_pos, TRUE, NULL);
+	int hl_after = (chopped && edisp_pos != NULL_POSITION) ?
 	    is_hilited_attr(edisp_pos, eol_pos, TRUE, NULL) : 0;
 	int attr;
 	char ch = '\0'; /* Silence warning on older gcc versions */
@@ -217,7 +218,13 @@ get_forw_line:
 			new_pos = ch_tell();
 			if (backchars > 0 && (nochop || !chop_line()) && hshift == 0)
 			{
-				new_pos -= backchars + (c == '\n' ? 1 : 0);
+				if (wordwrap && wrap_pos != NULL_POSITION)
+				{
+					/* Wrap at the last space. */
+					new_pos = wrap_pos;
+					loadc();
+				} else
+					new_pos -= backchars + (c == '\n' ? 1 : 0);
 				endline = FALSE;
 				edisp_pos = new_pos;
 			} else
@@ -320,6 +327,7 @@ get_forw_line:
 		pappend_b(' ', ch_tell()-1, TRUE);
 	}
 #endif
+	pcheck_mark(curr_pos); /* in case line is empty */
 	pdone(endline, rscroll && chopped, rforw, full_pad);
 
 #if HILITE_SEARCH
@@ -564,13 +572,19 @@ get_back_line:
 						break;
 					}
 					pshift_all();
-				} else
+				} else if (wrap_pos == NULL_POSITION)
 				{
 					pshift_all();
-					if (wrap_pos == NULL_POSITION)
-						new_pos -= backchars;
-					else
-						new_pos = wrap_pos;
+					new_pos -= backchars;
+				} else
+				{
+					/*
+					 * Discard chars after wrap point so next line starts
+					 * with ANSI state at wrap point, as in forw_line.
+					 */
+					loadc();
+					pshift_all();
+					new_pos = wrap_pos;
 				}
 			}
 			goto loop;
@@ -581,7 +595,10 @@ get_back_line:
 			{
 				/* Don't wrap at a space inside an escape sequence. */
 				if (skipped_leading && !line_in_ansi())
+				{
 					wrap_pos = new_pos;
+					savec();
+				}
 			} else
 				skipped_leading = TRUE;
 		}
@@ -592,6 +609,7 @@ get_back_line:
 		}
 	}
 
+	pcheck_mark(begin_new_pos); /* in case line is empty */
 	pdone(endline, chopped, FALSE, FALSE);
 
 #if HILITE_SEARCH

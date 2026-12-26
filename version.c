@@ -1210,7 +1210,7 @@ v716  12/20/26  Fix incomplete log file using -o and --modelines; fix search
                 fix bad term_deinit if -F on short file doesn't exit; make
                 toggling -R or --header redisplay highlights; window resize
                 while waiting for data shouldn't abort search.
-v717            fix subpattern matching with GNU regex library; remove '+'
+v717  12/26/26  fix subpattern matching with GNU regex library; remove '+'
                 prefix from LESSSECURE_ALLOW; fix incorrect handling of
                 LESSHISTSIZE; improve G when file grows; fix wrong pattern
                 when changing -i; fix --proc-backspace / --proc-return;
@@ -1228,7 +1228,15 @@ v717            fix subpattern matching with GNU regex library; remove '+'
                 wrapping long lines with LESS_COLUMNS; fix special keys
                 preceded by number; fix 0 and dot on numeric keypad; fix
                 "invalid" action in lesskey line-edit; fix systems where
-                _POSIX_VDISABLE != 0.
+                _POSIX_VDISABLE != 0; fix multibyte chars in TAB completion;
+                don't add cancelled commands to history; handle invalid option
+                parameter; fix m and J commands with --header; fix -F with
+                --header; fix click on OSC 8 link with header columns; fix
+                bad mark letter in status column; fix status column on marked
+                empty line; fix < in status column when line is shifted; fix
+                bad wrapping with --wordwrap and invalid UTF-8; remove
+                inappropriate "Search hit bottom" message; fix ++ option;
+                accept TAB as space in modelines; fix % in shell cmd from help.
 */
 
-char version[] = "717x";
+char version[] = "717";

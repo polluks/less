@@ -131,6 +131,17 @@ public void cmd_reset(void)
 }
 
 /*
+ * Reset command buffer (to empty), but stay in
+ * TAB completion if it is in progress.
+ */
+public void cmd_reset_stay_in_completion(void)
+{
+	lbool save_in_completion = in_completion;
+	cmd_reset();
+	in_completion = save_in_completion;
+}
+
+/*
  * Clear command line.
  */
 public void clear_cmd(void)
@@ -1371,7 +1382,11 @@ static int cmd_char2(char c, lbool stay_in_completion)
 		 */
 		literal = FALSE;
 		if (!is_ignoring_input(A_INVALID))
+		{
+			if (!stay_in_completion)
+				in_completion = FALSE;
 			return (cmd_ichar(cmd_mbc_buf, len));
+		}
 	}
 
 	/*
@@ -1401,6 +1416,8 @@ static int cmd_char2(char c, lbool stay_in_completion)
 	/*
 	 * Insert the char into the command buffer.
 	 */
+	if (!stay_in_completion)
+		in_completion = FALSE;
 	return (cmd_ichar(cmd_mbc_buf, len));
 }
 

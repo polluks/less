@@ -20,6 +20,8 @@
 
 * Allow -+ and --+ option syntax to work on numeric options.
 
+* Fix bugs in ++ option, and make it apply only once per file.
+
 * Add --time-file-size option (github #815).
 
 * Add --no-underline-header option (github #841).
@@ -369,6 +371,39 @@
   lesskey file (github #957).
 
 * Fix disabling termio chars on systems where _POSIX_VDISABLE != 0.
+
+* Fix bug typing multibyte chars while in TAB completion (github #958).
+
+* Don't add cancelled commands to history list (github #959).
+
+* Print error message on invalid option parameter (github #960).
+
+* Make m command with --header mark first visible line (github #961)
+
+* Make J command with --header stop scrolling before final line in file
+  disappears under the header.
+
+* Make -F work with --header (github #602).
+
+* Fix click on OSC 8 link with header columns.
+
+* Fix inconsistent mark letter in status column with -J (github #963).
+
+* Make mark letter on empty line appear in status column (github #964).
+
+* Fix missing < mark in status column when line is fully left-shifted
+  (github #965).
+
+* Fix inconsistent wrapping with --wordwrap and invalid UTF-8
+  (github #966).
+
+* Don't display "Search hit bottom" message on incremental search
+  or if an OSC 8 search fails (github #967).
+
+* Recognize TAB as a spacing char in modelines (github #969).
+
+* Fix expansion of % in ! command while viewing help (github #970),
+  and expansion of %f, %F, %g and %G in # command.
 
 ======================================================================
 

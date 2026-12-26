@@ -46,6 +46,7 @@ extern int past_eof;
 extern int no_underline_header;
 extern POSITION header_start_pos;
 extern lbool getting_one_screen;
+extern int quit_if_one_screen;
 #if HILITE_SEARCH
 #endif
 #if TAGS
@@ -231,6 +232,17 @@ public int overlay_header(void)
 }
 
 /*
+ * Return the screen index of the first line below the header lines.
+ * This is where last line of the file stops when scrolling past EOF.
+ */
+static int top_body_sindex(void)
+{
+	if (header_lines > 0 && header_lines + 3 <= sc_height)
+		return (header_lines);
+	return (0);
+}
+
+/*
  * Display n lines, scrolling forward, 
  * starting at position pos in the input file.
  * "force" means display the n lines even if we hit end of file.
@@ -329,6 +341,7 @@ public void forw(int n, POSITION pos, lbool force, lbool only_last, lbool to_new
 				++n;
 			if (pos == NULL_POSITION)
 			{
+				int h;
 				/*
 				 * End of file: stop here unless the top line 
 				 * is still empty, or "force" is true.
@@ -350,9 +363,11 @@ public void forw(int n, POSITION pos, lbool force, lbool only_last, lbool to_new
 				 * The first will be shifted away by the add_forw_pos()
 				 * after this loop; the other two are the start and end of
 				 * the single line that we want to retain at top of screen.
+				 * With a header, "top of screen" is first line after header.
 				 */
-				if (!first_line && sc_height >= 3 && empty_lines(3, sc_height-1) &&
-				    !empty_lines(0, 0) && !empty_lines(1, 1) && !empty_lines(2, 2))
+				h = top_body_sindex();
+				if (!first_line && sc_height >= h+3 && empty_lines(h+3, sc_height-1) &&
+				    !empty_lines(h, h) && !empty_lines(h+1, h+1) && !empty_lines(h+2, h+2))
 					break;
 			}
 		}
@@ -380,9 +395,11 @@ public void forw(int n, POSITION pos, lbool force, lbool only_last, lbool to_new
 		 * was given.  These options can cause us to
 		 * start the display after the beginning of the file,
 		 * and it is not appropriate to squish in that case.
+		 * Also don't squish if there are headers to overlay,
+		 * unless -F is set, since then we probably quit after this screen.
 		 */
 		if (first_time && pos == NULL_POSITION && !top_scroll && 
-		    header_lines == 0 && header_cols == 0 &&
+		    ((header_lines == 0 && header_cols == 0) || quit_if_one_screen) &&
 #if TAGS
 		    tagoption == NULL &&
 #endif
@@ -402,8 +419,9 @@ public void forw(int n, POSITION pos, lbool force, lbool only_last, lbool to_new
 		eof_bell();
 	else if (do_repaint)
 		repaint();
-	else
+	else if (!squished)
 	{
+		/* If squished, the screen will be repainted (with headers) later. */
 		overlay_header();
 		/* lower_left(); {{ considered harmful? }} */
 	}
@@ -496,6 +514,7 @@ public void forward(int n, lbool force, lbool only_last, lbool to_newline)
 {
 	POSITION pos;
 
+	(void) make_initial_display();
 	if (get_quit_at_eof() && eof_displayed(FALSE) && !(ch_getflags() & CH_HELPFILE))
 	{
 		/*
@@ -510,7 +529,8 @@ public void forward(int n, lbool force, lbool only_last, lbool to_newline)
 	if (past_eof)
 		force = TRUE;
 	pos = position(BOTTOM_PLUS_ONE);
-	if (pos == NULL_POSITION && (!force || empty_lines(2, sc_height-1)))
+	/* Stop when last line reaches the top of the screen (below header). */
+	if (pos == NULL_POSITION && (!force || empty_lines(top_body_sindex()+2, sc_height-1)))
 	{
 		if (ignore_eoi)
 		{
@@ -546,6 +566,7 @@ public void backward(int n, lbool force, lbool only_last, lbool to_newline)
 {
 	POSITION pos;
 
+	(void) make_initial_display();
 	if (past_eof)
 		force = TRUE;
 	pos = position(TOP);
