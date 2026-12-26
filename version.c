@@ -1210,6 +1210,25 @@ v716  12/20/26  Fix incomplete log file using -o and --modelines; fix search
                 fix bad term_deinit if -F on short file doesn't exit; make
                 toggling -R or --header redisplay highlights; window resize
                 while waiting for data shouldn't abort search.
+v717            fix subpattern matching with GNU regex library; remove '+'
+                prefix from LESSSECURE_ALLOW; fix incorrect handling of
+                LESSHISTSIZE; improve G when file grows; fix wrong pattern
+                when changing -i; fix --proc-backspace / --proc-return;
+                lesskey file should override LESSKEY_CONTENT_SYSTEM; fix
+                OSC 8 with --wordwrap; fix CR near right edge with
+                --proc-return; fix search match in header with filtering;
+                fix search hilite with ^N; fix missing slash on TAB if
+                directory name has metachars; fix overriding -# on command
+                line; fix duplicate unquoting of -T file; fix incomplete log
+                file if >1 log file; fix hilite with -g and & filtering; fix
+                bad scroll at end of incremental search; fix ^F search in
+                first screen; fix search target not visible in long wrapped
+                line; fix search for text overstruck with underscore; remove
+                "Search hit bottom" message on failed search with ^W; fix
+                wrapping long lines with LESS_COLUMNS; fix special keys
+                preceded by number; fix 0 and dot on numeric keypad; fix
+                "invalid" action in lesskey line-edit; fix systems where
+                _POSIX_VDISABLE != 0.
 */
 
-char version[] = "716";
+char version[] = "717x";

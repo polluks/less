@@ -127,6 +127,7 @@ public void cmd_reset(void)
 	literal = FALSE;
 	cmd_mbc_buf_len = 0;
 	have_updown_match = FALSE;
+	in_completion = FALSE;
 }
 
 /*
@@ -958,6 +959,10 @@ static int cmd_edit(char c, lbool stay_in_completion)
 		if (pasting)
 			return (CC_OK);
 		return (cmd_complete(action));
+	case EC_UINVALID:
+		not_in_completion();
+		lbell();
+		return (CC_ERROR);
 	default:
 		not_in_completion();
 		return (CC_PASS);
@@ -1241,6 +1246,8 @@ static int cmd_complete(int action)
 			goto fail;
 	} else
 	{
+		char *uq_trial;
+		lbool trial_is_dir;
 		/*
 		 * Insert trial completion.
 		 */
@@ -1248,8 +1255,13 @@ static int cmd_complete(int action)
 			goto fail;
 		/*
 		 * If it is a directory, append a slash.
+		 * The trial may be quoted (if it contains spaces, etc),
+		 * so unquote it before checking.
 		 */
-		if (is_dir(tk_trial))
+		uq_trial = shell_unquote(tk_trial);
+		trial_is_dir = is_dir(uq_trial);
+		free(uq_trial);
+		if (trial_is_dir)
 		{
 			if (cp > cmdbuf && cp[-1] == closequote)
 				(void) cmd_erase();
@@ -1379,6 +1391,7 @@ static int cmd_char2(char c, lbool stay_in_completion)
 		{
 		case CC_OK:
 		case CC_QUIT:
+		case CC_ERROR:
 			return (action);
 		case CC_PASS:
 			break;
@@ -1468,13 +1481,32 @@ public constant char * cmd_lastpattern(void)
 
 #if CMD_HISTORY
 /*
+ * Return the number of entries in an mlist that were added
+ * during this session and have not yet been written to the history file.
  */
-static int mlist_size(struct mlist *ml)
+static int mlist_modified_size(struct mlist *ml)
 {
 	int size = 0;
 	for (ml = ml->next;  ml->string != NULL;  ml = ml->next)
-		++size;
+		if (ml->modified)
+			++size;
 	return size;
+}
+
+/*
+ * Is string a duplicate of an entry in an mlist that has not yet
+ * been written to the history file?  If so, and duplicates are not
+ * allowed, the copy already in the history file should be dropped,
+ * since the new entry will be appended to the file.
+ */
+static lbool is_unsaved_dup(struct mlist *ml, constant char *string)
+{
+	if (!no_hist_dups)
+		return FALSE;
+	for (ml = ml->next;  ml->string != NULL;  ml = ml->next)
+		if (ml->modified && strcmp(ml->string, string) == 0)
+			return TRUE;
+	return FALSE;
 }
 
 /*
@@ -1607,7 +1639,7 @@ static void read_cmdhist2(void (*action)(void*,struct mlist*,constant char*), vo
 			ml = NULL;
 		} else if (*line == '"')
 		{
-			if (ml != NULL)
+			if (ml != NULL && !is_unsaved_dup(ml, line+1))
 			{
 				if (skip != NULL && *skip > 0)
 					--(*skip);
@@ -1622,7 +1654,7 @@ static void read_cmdhist2(void (*action)(void*,struct mlist*,constant char*), vo
 	fclose(f);
 }
 
-static void read_cmdhist(void (*action)(void*,struct mlist*,constant char*), void *uparam, lbool skip_search, lbool skip_shell)
+static void read_cmdhist(void (*action)(void*,struct mlist*,constant char*), void *uparam, int skip_search, int skip_shell)
 {
 	if (!secure_allow(SF_HISTORY))
 		return;
@@ -1697,6 +1729,29 @@ struct save_ctx
 	struct mlist *mlist;
 	FILE *fout;
 };
+
+struct count_ctx
+{
+	int search;
+	int shell;
+};
+
+/*
+ * Count the entries in each section of the saved history file
+ * that would be copied to a new history file.
+ */
+static void count_hist(void *uparam, struct mlist *ml, constant char *string)
+{
+	struct count_ctx *ctx = (struct count_ctx *) uparam;
+
+	(void) string;
+	if (ml == &mlist_search)
+		ctx->search++;
+#if SHELL_ESCAPE || PIPEC
+	else if (ml == &mlist_shell)
+		ctx->shell++;
+#endif
+}
 
 /*
  * Copy entries from the saved history file to a new file.
@@ -1822,6 +1877,7 @@ public void save_cmdhist(void)
 	int skip_search;
 	int skip_shell;
 	struct save_ctx ctx;
+	struct count_ctx cctx;
 	constant char *s;
 	FILE *fout;
 	lbool write_error;
@@ -1842,9 +1898,17 @@ public void save_cmdhist(void)
 			histsize = atoi(s);
 		if (histsize <= 0)
 			histsize = 100;
-		skip_search = mlist_size(&mlist_search) - histsize;
+		/*
+		 * The new file will contain the entries now in the history file,
+		 * followed by the entries added during this session that have
+		 * not yet been written. Skip enough of the oldest entries
+		 * in the history file so that no more than histsize remain.
+		 */
+		cctx.search = cctx.shell = 0;
+		read_cmdhist2(&count_hist, &cctx, 0, 0);
+		skip_search = cctx.search + mlist_modified_size(&mlist_search) - histsize;
 #if SHELL_ESCAPE || PIPEC
-		skip_shell = mlist_size(&mlist_shell) - histsize;
+		skip_shell = cctx.shell + mlist_modified_size(&mlist_shell) - histsize;
 #else
 		skip_shell = 0; /* not actually used */
 #endif

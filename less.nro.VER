@@ -2312,7 +2312,7 @@ If it matches more than one filename, all matches are entered into
 the command line.
 .IP "\*^U (Unix and OS/2) or ESC (MS-DOS and Windows)"
 Delete the entire command line,
-or cancel the command if the cursor is at the beginning of the command line.
+or cancel the command if the command line is empty.
 If you have changed your line-kill character in Unix to something
 other than \*^U, that character is used instead of \*^U.
 .IP "\*^G"
@@ -2691,6 +2691,8 @@ Note that LESSUTFBINFMT and LESSBINFMT share their display attribute
 setting ("*x") so specifying one will affect both;
 LESSUTFBINFMT is read after LESSBINFMT so its setting, if any,
 will have priority.
+If LESSUTFBINFMT does not begin with a "*",
+it uses the attribute selected by LESSBINFMT.
 Problematic octets in a UTF-8 file (octets of a truncated sequence,
 octets of a complete but non-shortest form sequence, invalid octets,
 and stray trailing octets)
@@ -3037,21 +3039,14 @@ use of tags files
 .RB "(" "\-t" ")"
 .PP
 The LESSSECURE_ALLOW environment variable can be set to a comma-separated list
-of names of features which are selectively enabled.
+of names of features which are selectively enabled;
+any features which are not in the list are disabled.
 Each feature name is the first word in each line in the above list.
 A feature name may be abbreviated as long as the abbreviation is unambiguous.
-Features not listed in LESSSECURE_ALLOW are handled differently depending
-on whether the LESSSECURE_ALLOW value is prefixed with a plus sign (+).
-If no plus sign is present, unlisted features are disabled,
-regardless of the value of LESSSECURE.
-If a plus sign is present, unlisted features are disabled if
-LESSSECURE is set to 1, or enabled if LESSECURE is not set.
-For example, if LESSSECURE_ALLOW were set to "+hist,edit"
-and LESSSECURE were set to 1,
+For example, if LESSSECURE_ALLOW were set to "hist,edit",
 all of the above features would be disabled 
 except for history files and the edit command.
-The same would be true if LESSSECURE_ALLOW were set to "hist,edit",
-regardless of the value of LESSSECURE.
+If LESSSECURE_ALLOW is set, LESSSECURE is ignored.
 .PP
 The LESSSECURE_DISALLOW environment variable can be set to a comma-separated list
 of names of features which are selectively disabled.
@@ -3064,6 +3059,13 @@ LESSSECURE, LESSSECURE_ALLOW and LESSSECURE_DISALLOW should be
 set as actual environment variables, not in a
 .B lesskey
 file.
+.PP
+The three variables LESSSECURE, LESSSECURE_ALLOW and LESSSECURE_DISALLOW
+must be set as actual environment variables, not in a
+.B lesskey
+file.
+Note that in order to safely enable fully secure mode,
+LESSSECURE should be set to 1 and LESSSECURE_ALLOW should be unset.
 .PP
 Less can also be compiled to be permanently in "secure" mode.
 In that case, all of the above features are disabled,
@@ -3259,10 +3261,13 @@ List of characters which are considered "metacharacters" by the shell.
 Prefix which less will add before each metacharacter in a
 command sent to the shell (default "\e").
 .IP LESSNOCONFIG
-If set to "\-", all environment variables except TERM are ignored
+If set to "\-", all environment variables except TERM, LESSSECURE,
+LESSSECURE_ALLOW and LESSSECURE_DISALLOW are ignored
 (treated as if they were not set).
 If set to a comma-separated list of environment variable names,
-all environment variables except TERM and those in the list are ignored.
+all environment variables except TERM, LESSSECURE,
+LESSSECURE_ALLOW, LESSSECURE_DISALLOW
+and those in the list are ignored.
 In either case (if set to any non-empty value), all
 .B lesskey
 files are also ignored.

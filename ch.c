@@ -436,13 +436,10 @@ static int ch_get(void)
  */
 public void end_logfile(void)
 {
-	static lbool tried = FALSE;
-
 	if (logfile < 0)
 		return;
-	if (!tried && ch_fsize == NULL_POSITION)
+	if (ch_fsize == NULL_POSITION)
 	{
-		tried = TRUE;
 		ierror(LM(Finishing_logfile), NULL_PARG);
 		while (ch_forw_get() != EOI)
 			if (ABORT_SIGS())
@@ -644,9 +641,20 @@ public int ch_beg_seek(void)
  */
 public POSITION ch_length(void)
 {
-	if (thisfile == NULL)
-		return (NULL_POSITION);
 	if (ignore_eoi)
+		return (NULL_POSITION);
+	return (ch_known_length());
+}
+
+/*
+ * Return the length of the file as currently known,
+ * even while waiting for more data (F command).
+ * This changes whenever a read finds a new end of file,
+ * or the size of a seekable file is checked and has changed.
+ */
+public POSITION ch_known_length(void)
+{
+	if (thisfile == NULL)
 		return (NULL_POSITION);
 	if (ch_flags & CH_HELPFILE)
 		return (size_help_data);

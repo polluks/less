@@ -57,6 +57,7 @@ public POSITION header_start_pos = NULL_POSITION;
 static POSITION header_end_pos;
 public lbool search_wrapped = FALSE;
 public POSITION search_incr_start = NULL_POSITION;
+public lbool search_from_incr_start = FALSE; /* next search starts at search_incr_start */
 #if OSC8_LINK
 public POSITION osc8_linepos = NULL_POSITION;
 static POSITION osc8_match_start = NULL_POSITION;
@@ -251,12 +252,13 @@ public int get_cvt_ops(int search_type)
 	if (is_caseless && (search_type & SRCH_NO_REGEX))
 		ops |= CVT_TO_LC;
 #else
+	(void) search_type;
 	if (is_caseless)
 		ops |= CVT_TO_LC;
 #endif
 	if (proc_backspace == OPT_ON || (bs_mode == BS_SPECIAL && proc_backspace == OPT_OFF))
 		ops |= CVT_BS;
-	if (proc_return == OPT_ON || (bs_mode != BS_CONTROL && proc_backspace == OPT_OFF))
+	if (proc_return == OPT_ON || (bs_mode != BS_CONTROL && proc_return == OPT_OFF))
 		ops |= CVT_CRLF;
 	if (ctldisp == OPT_ONPLUS)
 		ops |= CVT_ANSI;
@@ -655,15 +657,16 @@ static void shift_visible(POSITION line_pos, size_t start_off, size_t end_off)
 {
 	POSITION start_pos = line_pos + start_off;
 	POSITION end_pos = line_pos + end_off;
+	/* start_col = first column of string; end_col = one past its last column. */
 	int start_col = col_from_pos(line_pos, start_pos, NULL_POSITION, -1);
 	int end_col = col_from_pos(line_pos, end_pos, start_pos, start_col);
 	int swidth = sc_width - line_pfx_width() - (rscroll_char ? 1 : 0);
 	int new_hshift;
 	if (start_col < 0 || end_col < 0)
 		return;
-	if (end_col < swidth) /* whole string is in first screen */
+	if (end_col <= swidth) /* whole string is in first screen */
 		new_hshift = 0;
-	else if (start_col > hshift && end_col < hshift + swidth)
+	else if (start_col >= hshift && end_col <= hshift + swidth)
 		new_hshift = hshift; /* already visible; leave hshift unchanged */
 	else 
 	{
@@ -1109,7 +1112,8 @@ static void hilite_line(POSITION linepos, constant char *line, size_t line_len, 
 			break;
 	} while (match_pattern(info_compiled(&search_info), search_info.text,
 			line, line_len, line_off, sp, ep, nsp, 1,
-			search_info.search_type & ~SRCH_SUBSEARCH_ALL));
+			/* We want actual matches, even in a ^N search. */
+			search_info.search_type & ~(SRCH_SUBSEARCH_ALL|SRCH_NO_MATCH)));
 
 }
 #endif
@@ -1156,7 +1160,7 @@ public POSITION search_pos(int search_type)
 	POSITION pos;
 	int sindex;
 
-	if (empty_screen())
+	if (empty_screen() || (search_type & SRCH_FIRST_FILE))
 	{
 		/*
 		 * Start at the beginning (or end) of the file.
@@ -1164,6 +1168,7 @@ public POSITION search_pos(int search_type)
 		 * command line initiated searches;
 		 * for example, "+/xyz" on the command line.
 		 * Also for multi-file (SRCH_PAST_EOF) searches.
+		 * SRCH_FIRST_FILE starts there regardless of the screen.
 		 */
 		if (search_type & SRCH_FORW)
 		{
@@ -1565,7 +1570,7 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 	POSITION linepos, oldpos;
 	int skip_bytes = 0;
 	size_t swidth = (size_t) (sc_width - line_pfx_width()); /*{{type-issue}}*/
-	size_t sheight = (size_t) (sc_height - sindex_from_sline(jump_sline));
+	size_t sheight = (size_t) (sc_height - sindex_from_sline(jump_sline) - 1);
 
 	if (nosearch_header_lines && pos_in_header(pos))
 		pos = header_end_pos;
@@ -1714,8 +1719,10 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 #if HILITE_SEARCH
 		/*
 		 * If any filters are in effect, ignore non-matching lines.
+		 * Header lines are always displayed, even if they
+		 * don't match a filter, so don't ignore them.
 		 */
-		if (is_filtering() &&
+		if (is_filtering() && !pos_in_header(linepos) &&
 		   ((search_type & SRCH_FIND_ALL) ||
 		     prep_startpos == NULL_POSITION ||
 		     linepos < prep_startpos || linepos >= prep_endpos)) {
@@ -1745,8 +1752,12 @@ static int search_range(POSITION pos, POSITION endpos, int search_type, int matc
 					 * We are supposed to find all matches in the range.
 					 * Just add the matches in this line to the 
 					 * hilite list and keep searching.
+					 * But with -g, only the match found by the last
+					 * search command is highlighted; we're here
+					 * only to prepare the filter.
 					 */
-					hilite_line(linepos + skip_bytes, cline, line_len, chpos, sp, ep, NSP);
+					if (hilite_search != OPT_ON)
+						hilite_line(linepos + skip_bytes, cline, line_len, chpos, sp, ep, NSP);
 #endif
 				} else if (--matches <= 0)
 				{
@@ -2094,10 +2105,12 @@ public void chg_caseless(void)
 	/*
 	 * Regenerate the pattern using the new state.
 	 */
-	if (prev_pattern(&search_info))
+	if (prev_pattern(&search_info) && search_info.text != NULL)
 	{
-		clear_pattern(&search_info);
-		(void) hist_pattern(search_info.search_type);
+		char *text = save(search_info.text);
+		if (set_pattern(&search_info, text, search_info.search_type, 1) < 0)
+			clear_pattern(&search_info);
+		free(text);
 	}
 }
 
@@ -2116,6 +2129,10 @@ public int search(int search_type, constant char *pattern, int n)
 	POSITION pos;
 	POSITION opos;
 	POSITION lastlinepos = NULL_POSITION;
+	lbool from_incr_start = search_from_incr_start;
+
+	/* search_from_incr_start applies only to the first search after it is set. */
+	search_from_incr_start = FALSE;
 
 	if (pattern == NULL || *pattern == '\0')
 	{
@@ -2190,7 +2207,7 @@ public int search(int search_type, constant char *pattern, int n)
 	/*
 	 * Figure out where to start the search.
 	 */
-	pos = ((search_type & SRCH_INCR) && search_incr_start != NULL_POSITION) ?
+	pos = (((search_type & SRCH_INCR) || from_incr_start) && search_incr_start != NULL_POSITION) ?
 		search_incr_start : search_pos(search_type);
 	opos = position(sindex_from_sline(jump_sline));
 	if (pos == NULL_POSITION)
@@ -2210,6 +2227,9 @@ public int search(int search_type, constant char *pattern, int n)
 
 	n = search_range(pos, NULL_POSITION, search_type, n, -1,
 			&pos, (POSITION*)NULL, &lastlinepos);
+	/* Don't report that the search wrapped if it then failed. */
+	if (n != 0 || ABORT_SIGS())
+		search_wrapped = FALSE;
 	/*
 	 * This ABORT_SIGS check ensures that if the user presses interrupt,
 	 * we don't continue and complete the search.
@@ -2313,8 +2333,11 @@ public void prep_hilite(POSITION spos, POSITION epos, int maxlines)
 		/*
 		 * New range is not contiguous with old prep region.
 		 * Discard the old prep region and start a new one.
+		 * With -g, the hilite list holds the last search's match,
+		 * not the prep region's matches, so keep it.
 		 */
-		clr_hilite();
+		if (hilite_search != OPT_ON)
+			clr_hilite();
 		clr_filter();
 		nprep_startpos = nprep_endpos = spos;
 	} else

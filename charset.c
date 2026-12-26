@@ -498,6 +498,9 @@ public void init_charset(void)
 #endif
 
 	s = lgetenv("LESSBINFMT");
+	if (s != NULL && *s != '\0' && *s != '*')
+		/* No attribute indicator in LESSBINFMT means normal attribute. */
+		binattr = (binattr & AT_COLOR) | AT_NORMAL;
 	setfmt(s, &binfmt, &binattr, "*s<%02X>", TRUE);
 	
 	s = lgetenv("LESSUTFBINFMT");
@@ -643,6 +646,10 @@ public lbool is_utf8_well_formed(constant char *ssa, int slen)
 		if (s0 == mask && (ss[1] & mask) == 0x80)
 			return (FALSE); /* overlong (fits in fewer bytes) */
 	}
+	if (len == 3 && s0 == 0xED && ss[1] >= 0xA0)
+		return (FALSE); /* surrogate (U+D800 to U+DFFF) */
+	if (len == 4 && (s0 > 0xF4 || (s0 == 0xF4 && ss[1] >= 0x90)))
+		return (FALSE); /* greater than U+10FFFF */
 
 	for (i = 1;  i < len;  i++)
 		if (!IS_UTF8_TRAIL(ss[i]))
@@ -929,9 +936,10 @@ public lbool is_ubin_char(LWCHAR ch)
  */
 public lbool is_wide_char(LWCHAR ch)
 {
-	return is_in_table(ch, &user_wide_table) ||
-	       (is_in_table(ch, &wide_table) &&
-            not_user_defined(ch, &user_compose_table, &user_ubin_table, &user_omit_table));
+	if (is_in_table(ch, &user_wide_table)) return TRUE;
+	if (is_in_table(ch, &user_prt_table)) return FALSE;
+	return is_in_table(ch, &wide_table) &&
+	       not_user_defined(ch, &user_compose_table, &user_ubin_table, &user_omit_table);
 }
 
 /*

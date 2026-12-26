@@ -101,6 +101,7 @@ extern int status_col;
 extern int status_col_width;
 extern int linenum_width;
 extern int auto_wrap, defer_wrap;
+extern lbool narrow_screen;
 extern int bo_s_width, bo_e_width;
 extern int ul_s_width, ul_e_width;
 extern int bl_s_width, bl_e_width;
@@ -120,6 +121,7 @@ static int mbc_buf_index = 0;
 static POSITION mbc_pos;
 static size_t saved_line_end;
 static int saved_end_column;
+static lbool saved_in_osc8_link;
 
 /* Configurable color map */
 struct color_map { int attr; char color[12]; };
@@ -529,6 +531,14 @@ public void pshift_all(void)
 	linebuf.end = linebuf.print;
 	end_column = (int) linebuf.pfx_end; /*{{type-issue}}*/
 	line_pos = NULL_POSITION;
+	/*
+	 * Discard any pending state from the shifted-off chars,
+	 * so the new row starts as prewind() would start it.
+	 */
+	mbc_buf_len = 0;
+	pendc = '\0';
+	overstrike = 0;
+	last_overstrike = AT_NORMAL;
 }
 
 /*
@@ -696,6 +706,7 @@ public void savec(void)
 {
 	saved_line_end = linebuf.end;
 	saved_end_column = end_column;
+	saved_in_osc8_link = in_osc8_link;
 }
 
 /*
@@ -705,13 +716,19 @@ public void loadc(void)
 {
 	linebuf.end = saved_line_end;
 	end_column = saved_end_column;
+	/* savec is called just after appending a space, so no char is pending. */
+	pendc = '\0';
+	/*
+	 * Any OSC 8 sequences after the saved position have just been 
+	 * discarded, so restore the link state as of that position.
+	 */
+	in_osc8_link = saved_in_osc8_link;
 	if (line_ansi != NULL)
 	{
 		/*
 		 * savec is never called inside an escape sequence, so a sequence in
 		 * progress started after the saved position and has just been discarded.
 		 */
-		in_osc8_link = line_ansi->in_osc8_link_before;
 		clear_line_ansi();
 	}
 }
@@ -1138,13 +1155,14 @@ static int store_char(LWCHAR ch, int a, constant char *rep, POSITION pos)
 			}
 		}
 	}
-	if (status_col && pos != NULL_POSITION)
+	if ((status_col || status_line) && pos != NULL_POSITION)
 	{
 		char c = posmark(pos);
 		if (c != '\0')
 		{
 			line_mark_attr = AT_HILITE|AT_COLOR_MARK;
-			set_status_col(c, line_mark_attr);
+			if (status_col)
+				set_status_col(c, line_mark_attr);
 		}
 	}
 	return (0);
@@ -1164,10 +1182,11 @@ static int store_string(constant char *s, int a, POSITION pos)
 
 /*
  * Return number of spaces from col to the next tab stop.
+ * col is relative to the start of the text, not including any line prefix.
  */
 static int tab_spaces(int col)
 {
-	int to_tab = col - (int) linebuf.pfx_end; /*{{type-issue}}*/
+	int to_tab = col;
 
 	if (ntabstops < 2 || to_tab >= tabstops[ntabstops-1])
 		to_tab = tabdefault -
@@ -1192,7 +1211,7 @@ static int tab_spaces(int col)
 
 static int store_tab(int attr, POSITION pos)
 {
-	int to_tab = tab_spaces(end_column);
+	int to_tab = tab_spaces(end_column - (int) linebuf.pfx_end); /*{{type-issue}}*/
 	do {
 		STORE_CHAR(' ', attr, " ", pos);
 	} while (--to_tab > 0);
@@ -1243,11 +1262,17 @@ public int pappend_b(char c, POSITION pos, lbool before_pendc)
 		if (ch == '\r' && pendc == '\r')
 			return (0);
 		if (do_append(pendc, NULL, pendpos))
+		{
 			/*
-			 * Oops.  We've probably lost the char which
-			 * was in pendc, since caller won't back up.
+			 * The pending char doesn't fit.
+			 * Discard it and tell the caller to back up over both it and
+			 * the current char.
 			 */
+			pendc = '\0';
+			if (pos != NULL_POSITION && pendpos != NULL_POSITION && pos > pendpos)
+				return (int) (pos - pendpos) + 1;
 			return (1);
+		}
 		pendc = '\0';
 	}
 
@@ -1701,7 +1726,7 @@ public void pdone(lbool endline, lbool chopped, lbool forw, lbool full_pad)
 	 * the next line is blank.  In that case the single newline output for
 	 * that blank line would be ignored!)
 	 */
-	if (end_column < sc_width + cshift || !auto_wrap || (endline && defer_wrap) || ctldisp == OPT_ON)
+	if (end_column < sc_width + cshift || !auto_wrap || narrow_screen || (endline && defer_wrap) || ctldisp == OPT_ON)
 	{
 		add_linebuf('\n', AT_NORMAL, 0);
 	} 
@@ -1730,7 +1755,7 @@ public void pdone(lbool endline, lbool chopped, lbool forw, lbool full_pad)
 	 * colored with the last char's background color before the color
 	 * reset sequence is sent. Clear the line to reset the background color.
 	 */
-	if (auto_wrap && !defer_wrap && end_column >= sc_width + cshift)
+	if (auto_wrap && !defer_wrap && !narrow_screen && end_column >= sc_width + cshift)
 		clear_after_line = TRUE;
 	set_linebuf(linebuf.end, '\0', AT_NORMAL);
 }
@@ -1891,10 +1916,10 @@ static void col_vs_pos(POSITION linepos, mutable struct col_pos *cp, POSITION sa
 		{
 			cw = char_columns(ch, prev_ch, col);
 		}
-		col += cw;
-		prev_ch = ch;
 		if (cp->pos != NULL_POSITION && chpos <= cp->pos && cp->pos < ch_tell()) /* found the position we want */
 			break;
+		col += cw;
+		prev_ch = ch;
 		if (cp->col >= 0 && col > cp->col && cw > 0) /* found the column we want */
 			break;
 	}

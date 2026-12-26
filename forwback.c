@@ -22,8 +22,11 @@ public lbool forw_prompt;
 public lbool first_time = TRUE; /* We're printing the first screen of output */
 public int shell_lines = 1;
 /* soft_eof is set as end-of-file when a read attempt returns EOF. This can
- * differ from actual EOF (ch_length()) if & filtering is in effect. */
-public POSITION soft_eof = NULL_POSITION;
+ * differ from actual EOF (ch_length()) if & filtering is in effect.
+ * It is valid only while the file length is unchanged from when it was set:
+ * if more data arrives, there may now be displayable lines after it. */
+static POSITION soft_eof = NULL_POSITION;
+static POSITION soft_eof_length = NULL_POSITION;
 
 extern int sigs;
 extern int top_scroll;
@@ -70,6 +73,27 @@ public void eof_bell(void)
 }
 
 /*
+ * Record pos as the end of displayable data (see soft_eof above).
+ * NULL_POSITION forgets any recorded end.
+ */
+public void set_soft_eof(POSITION pos)
+{
+	soft_eof = pos;
+	soft_eof_length = (pos == NULL_POSITION) ? NULL_POSITION : ch_known_length();
+}
+
+/*
+ * Is pos the recorded end of displayable data?
+ * Not if the file has grown (or its length has become unknown)
+ * since the end was recorded.
+ */
+public lbool at_soft_eof(POSITION pos)
+{
+	return (soft_eof != NULL_POSITION && pos == soft_eof &&
+	    soft_eof_length != NULL_POSITION && soft_eof_length == ch_known_length());
+}
+
+/*
  * Check to see if the end of file is currently displayed.
  */
 public lbool eof_displayed(lbool offset)
@@ -92,7 +116,7 @@ public lbool eof_displayed(lbool offset)
 	 * we must be just at EOF.
 	 */
 	pos = position(offset ? BOTTOM_OFFSET : BOTTOM_PLUS_ONE);
-	return (pos == NULL_POSITION || pos == ch_length() || pos == soft_eof);
+	return (pos == NULL_POSITION || pos == ch_length() || at_soft_eof(pos));
 }
 
 /*
@@ -308,8 +332,11 @@ public void forw(int n, POSITION pos, lbool force, lbool only_last, lbool to_new
 				/*
 				 * End of file: stop here unless the top line 
 				 * is still empty, or "force" is true.
+				 * Set soft_eof unless we were interrupted, in which case
+				 * we may not have reached the real EOF.
 				 */
-				soft_eof = opos;
+				if (!ABORT_SIGS())
+					set_soft_eof(opos);
 				linepos = (opos == ch_zero()) ? NULL_POSITION : opos;
 				if (ABORT_SIGS() || !force)
 				{

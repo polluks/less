@@ -11,7 +11,7 @@
 
 ======================================================================
 
-	Major changes between "less" versions 710 and 716
+	Major changes between "less" versions 710 and 717
 
 * The binary lesskey file format produced by lesskey(1) is
   no longer supported.
@@ -24,6 +24,9 @@
 
 * Add --no-underline-header option (github #841).
 
+* Read LESSSECURE, LESSSECURE_ALLOW and LESSSECURE_DISALLOW from
+  environment only, not from a lesskey file.
+
 * Implement INSERT mode on command line.
 
 * Add support for shift-INSERT and ctrl-INSERT in lesskey.
@@ -33,8 +36,6 @@
 * Add new mark characters ',' for middle line, '_' for target line,
   and '@' for last search match (github #790).
 
-* Add '+' prefix for LESSSECURE_ALLOW (github #845).
-
 * Improve behavior if ESC is mapped via lesskey (github #83).
 
 * Make --cmd complete certain incomplete commands, like + does.
@@ -43,6 +44,8 @@
 
 * Make | command print done message before restoring alternate screen,
   so any output from the piped command can be seen.
+
+* Improve behavior of G command when file grows.
 
 * Improve build for MS-DOS (github #823).
 
@@ -315,6 +318,57 @@
 * Toggling -R or --header should redisplay highlights (github #931).
 
 * Window resize while waiting for data shouldn't abort search (github #933).
+
+* Fix subpattern matching with GNU regex library (github #936).
+
+* Fix incorrect handling of LESSHISTSIZE environment variable (github #937).
+
+* Fix use of wrong pattern when changing -i option (github #938).
+
+* Fix bug in handling --proc-backspace and --proc-return.
+
+* User's lesskey file should override LESSKEY_CONTENT_SYSTEM per man page.
+
+* Fix OSC 8 underlining with --wordwrap (github #940).
+
+* Fix display of CR with --proc-return near right edge (github #941).
+
+* Fix search match in header line with filtering (github #942).
+
+* Fix search highlights with ctrl-N search (github #943).
+
+* Fix missing slash on TAB completion of directory name that contains
+  shell metacharacters (github #944).
+
+* Fix overriding -# on command line with shift count (github #945).
+
+* Fix duplicate unquoting of -T file.
+
+* Fix incomplete log file(s) if create more than one log file in a session
+  (github #946).
+
+* Fix search highlighting with -g and & filtering (github #947).
+
+* Fix bad scroll with ENTER at end of incremental search (github #948).
+
+* Fix search with ^F in first screen (github #949).
+
+* Fix search target not visible in searching long wrapped line (github #950).
+
+* Fix search for text overstruck with underscore (github #951).
+
+* Remove "Search hit bottom" message on failed search with ^W (github #952).
+
+* Fix wrapping long lines with LESS_COLUMNS (github #954).
+
+* Fix incorrect handling of special keys preceded by number (github #956).
+
+* Fix incorrect handling of 0 and dot on numeric keypad.
+
+* Fix handling of "invalid" action in line-edit section of a
+  lesskey file (github #957).
+
+* Fix disabling termio chars on systems where _POSIX_VDISABLE != 0.
 
 ======================================================================
 

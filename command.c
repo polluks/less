@@ -50,8 +50,8 @@ extern int no_paste;
 extern lbool pasting;
 extern int no_edit_warn;
 extern lbool read_error;
-extern POSITION soft_eof;
 extern POSITION search_incr_start;
+extern lbool search_from_incr_start;
 extern char *first_cmd_at_prompt;
 extern lbool prompting;
 #if SHELL_ESCAPE || PIPEC
@@ -64,6 +64,7 @@ extern constant char *editproto;
 extern char *osc8_uri;
 #endif
 extern int shift_count;
+extern long shift_count_fraction;
 extern lbool forw_prompt;
 extern int incr_search;
 extern lbool full_screen;
@@ -272,13 +273,20 @@ static void exec_mca(void)
 	{
 	case A_F_SEARCH:
 	case A_B_SEARCH:
+		/*
+		 * Incremental search may have scrolled; start where it started,
+		 * so we find the same match that it found.
+		 */
+		if (incr_search && !(search_type & SRCH_FIRST_FILE))
+			search_from_incr_start = TRUE;
 		multi_search(cbuf, (int) number, 0);
+		search_from_incr_start = FALSE;
 		break;
 #if HILITE_SEARCH
 	case A_FILTER:
 		search_type ^= SRCH_NO_MATCH;
 		set_filter_pattern(cbuf, search_type);
-		soft_eof = NULL_POSITION;
+		set_soft_eof(NULL_POSITION);
 		break;
 #endif
 	case A_FIRSTCMD:
@@ -333,18 +341,26 @@ static void exec_mca(void)
 			if (shellcmd != NULL)
 				free(shellcmd);
 			shellcmd = fexpand(cbuf);
+			if (shellcmd == NULL)
+			{
+				error(LM(Cannot_quote_filename), NULL_PARG);
+				break;
+			}
 		}
 		if (!secure_allow(SF_SHELL))
 			break;
 		lsystem(shellcmd == NULL ? "" : shellcmd, done_msg);
 		break; }
 	case A_PSHELL: {
+		constant char *cmd;
 		constant char *done_msg = (*cbuf == CONTROL('P')) ? NULL : LM(hash_done);
 		if (done_msg == NULL)
 			++cbuf;
 		if (!secure_allow(SF_SHELL))
 			break;
-		lsystem(pr_expand(cbuf), done_msg);
+		cmd = pr_expand_cmd(cbuf);
+		if (cmd != NULL)
+			lsystem(cmd, done_msg);
 		break; }
 #endif
 #if PIPEC
@@ -685,13 +701,21 @@ static int mca_char(char c)
 		 */
 		if ((c >= '0' && c <= '9') || c == '.')
 			break;
-		switch (editchar(c, ECF_PEEK|ECF_NOHISTORY|ECF_NOCOMPLETE|ECF_NORIGHTLEFT))
+		switch (editchar(c, ECF_PEEK|ECF_EXTRA|ECF_NOHISTORY|ECF_NOCOMPLETE|ECF_NORIGHTLEFT))
 		{
-		case A_NOACTION:
+		case EC_EXTRA:
 			/*
-			 * Ignore this char and get another one.
+			 * A key that stands for a string, such as keypad 0 or ".".
+			 * The string is now the next input; read it as part of the number.
 			 */
 			return (MCA_MORE);
+		case A_NOACTION:
+			/*
+			 * A special key (such as PAGEUP) with no editing action.
+			 * ECF_PEEK has put back the rest of the key's chars,
+			 * so treat it like A_INVALID: the key is decoded
+			 * as a command, using the number.
+			 */
 		case A_INVALID:
 			/*
 			 * Not part of the number.
@@ -879,7 +903,7 @@ static void make_display(void)
 			 * in place; discard old data and jump to the end of the file. */
 			clear_buffers();
 			pos_clear(); /* screen positions refer to the old data */
-			soft_eof = NULL_POSITION;
+			set_soft_eof(NULL_POSITION);
 			jump_forw();
 		}
 		repaint();
@@ -1341,12 +1365,12 @@ static void multi_search(constant char *pattern, int n, int silent)
 			return;
 		}
 		changed_file = TRUE;
-		search_type &= ~SRCH_FIRST_FILE;
 	}
 
 	for (;;)
 	{
 		n = search(search_type, pattern, n);
+		search_type &= ~SRCH_FIRST_FILE;
 		if (n == -2)
 			/* Invalid pattern; don't change last search_type */
 			break;
@@ -2260,7 +2284,11 @@ public void commands(void)
 				 */
 				make_display();
 				cmd_exec();
-				lsystem(pr_expand(editproto), NULL);
+				{
+					constant char *cmd = pr_expand_cmd(editproto);
+					if (cmd != NULL)
+						lsystem(cmd, NULL);
+				}
 				break;
 			}
 #endif
@@ -2556,6 +2584,7 @@ public void commands(void)
 				if (number > MAX_HSHIFT)
 					number = MAX_HSHIFT;
 				shift_count = (int) number;
+				shift_count_fraction = -1;
 			} else
 				number = (shift_count > 0) ? shift_count : sc_width / 2;
 			if (number > hshift)
@@ -2576,6 +2605,7 @@ public void commands(void)
 				if (number > MAX_HSHIFT)
 					number = MAX_HSHIFT;
 				shift_count = (int) number;
+				shift_count_fraction = -1;
 			} else
 				number = (shift_count > 0) ? shift_count : sc_width / 2;
 			pos_rehead(FALSE);

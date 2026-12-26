@@ -70,6 +70,10 @@ Defines environment variables.
 Blank lines are ignored.
 Any text that follows an unescaped hash mark (#) in a line is ignored,
 except as noted below.
+When using a line beginning with a hash as a comment line,
+it is recommended to immediately follow the # with a space, to prevent
+the line from being misinterpreted as a control line such as #command,
+#version, or other such lines which may be added in the future.
 .
 .SH "COMMAND SECTION"
 The command section begins with the line
@@ -419,7 +423,7 @@ l l.
 #line\-edit
 \et	forw\-complete
 \e17	back\-complete
-\eekt	back\-complete
+\ekt	back\-complete
 \ee\et	back\-complete
 ^L	expand
 ^V	literal
@@ -439,9 +443,9 @@ l l.
 \eex	delete
 \ekx	delete
 \eeX	word\-delete
-\eekx	word\-delete
+\ekx	word\-delete
 \ekX	word\-delete
-\ee\eb	word\-backspace
+\e\eb	word\-backspace
 \ekB	word\-backspace
 \ee0	home
 \ekh	home
@@ -498,18 +502,6 @@ If a variable is specified in the system environment and also in a
 lesskey file, the value in the lesskey file takes precedence.
 .
 .PP
-If the variable name is followed by += rather than =,
-the string is appended to the variable's existing value.
-This currently works only if any += lines immediately follow
-the same variable's original definition (with an = line),
-without any intervening definitions of other variables.
-It can append only to a variable defined earlier in the file;
-it cannot append to a variable in the system environment.
-The string is appended literally, with any whitespace after the += omitted,
-so if whitespace is desired, it should either be represented by "\40",
-or appended to the end of the previous line.
-.
-.PP
 In the string after the = sign, a substring of the form ${NAME}
 is replaced with the value of the environment variable "NAME".
 The value of the variable may come from either the system environment,
@@ -526,6 +518,32 @@ If REPL is an empty string, all instances of STRING are removed.
 A slash immediately before the right curly bracket may be omitted.
 Multiple replacements may be performed by using
 the syntax ${NAME/STRING1/REPL1/STRING2/REPL2} and so on.
+.
+.PP
+If the variable name is followed by += rather than =,
+the string is appended to the variable's existing value.
+This currently works only if any += lines immediately follow
+the same variable's original definition (with an = line),
+without any intervening definitions of other variables.
+It can append only to a variable defined earlier in the file;
+it cannot append to a variable in the system environment.
+The string is appended literally, with any whitespace after the += omitted,
+so if whitespace is desired, it should either be represented by "\40",
+or appended to the end of the previous line.
+.PP
+The use of += is deprecated.
+Instead of
+.EX
+.nf
+    VAR\ +=\ text
+.fi
+.EE
+it is preferable to use
+.EX
+.nf
+    VAR\ = ${VAR} text
+.fi
+.EE
 .
 .SH CONDITIONAL CONFIGURATION
 If a line begins with #version followed by a relational operator and a version number,
@@ -574,10 +592,8 @@ is run and, on version 595 and higher, adds a \-\-color option.
 .EX
 .nf
 	#env
-	## (Note that there must be a space at the end of the next line,
-	##  to separate the \-\-color option from the \-S option.)
 	LESS = \-i\ \-S\ 
-	#version\ >=\ 595\ \ LESS\ +=\ \-\-color=Hkc
+	#version\ >=\ 595\ \ LESS\ =\ ${LESS}\ \-\-color=Hkc
 .fi
 .EE
 .

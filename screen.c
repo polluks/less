@@ -73,6 +73,23 @@ extern int fd0;
 #endif
 #endif
 
+/*
+ * The value of a c_cc entry that disables that special char.
+ * This is 0 on some systems (e.g. Linux) but not all (e.g. 0xff on BSD).
+ */
+#if defined(_POSIX_VDISABLE) && _POSIX_VDISABLE != -1
+#define TTY_VDISABLE _POSIX_VDISABLE
+#else
+#define TTY_VDISABLE 0
+#endif
+
+/*
+ * Return the special char in a c_cc entry, as erase_char etc. use it.
+ * If the entry is disabled, return a value which matches no char.
+ */
+#define TTY_NO_CHAR     0x100
+#define tty_char(c)     (((c) == (unsigned char) TTY_VDISABLE) ? TTY_NO_CHAR : (int) (c))
+
 #if HAVE_TERMINFO && !USE_TERMCAP
 #define USE_TERMINFO 1
 #endif
@@ -295,6 +312,7 @@ public lbool in_raw_mode = FALSE;
 
 public int auto_wrap;           /* Terminal does \r\n when write past margin */
 public int defer_wrap;          /* After printing char in last column, doesn't wrap until next char */
+public lbool narrow_screen = FALSE; /* sc_width is less than the terminal width (LESS_COLUMNS) */
 public int erase_char;          /* The user's erase char */
 public int erase2_char;         /* The user's other erase char */
 public int kill_char;           /* The user's line-kill char */
@@ -515,13 +533,13 @@ public void raw_mode(lbool on)
 			default: ;
 			}
 #endif
-			erase_char = s.c_cc[VERASE];
+			erase_char = tty_char(s.c_cc[VERASE]);
 #ifdef VERASE2
-			erase2_char = s.c_cc[VERASE2];
+			erase2_char = tty_char(s.c_cc[VERASE2]);
 #endif
-			kill_char = s.c_cc[VKILL];
+			kill_char = tty_char(s.c_cc[VKILL]);
 #ifdef VWERASE
-			werase_char = s.c_cc[VWERASE];
+			werase_char = tty_char(s.c_cc[VWERASE]);
 #else
 			werase_char = CONTROL('W');
 #endif
@@ -533,19 +551,19 @@ public void raw_mode(lbool on)
 			s.c_cc[VMIN] = 1;
 			s.c_cc[VTIME] = 0;
 #ifdef VLNEXT
-			s.c_cc[VLNEXT] = 0;
+			s.c_cc[VLNEXT] = TTY_VDISABLE;
 #endif
 #ifdef VDSUSP
-			s.c_cc[VDSUSP] = 0;
+			s.c_cc[VDSUSP] = TTY_VDISABLE;
 #endif
 #ifdef VSTOP
-			s.c_cc[VSTOP] = 0;
+			s.c_cc[VSTOP] = TTY_VDISABLE;
 #endif
 #ifdef VSTART
-			s.c_cc[VSTART] = 0;
+			s.c_cc[VSTART] = TTY_VDISABLE;
 #endif
 #ifdef VDISCARD
-			s.c_cc[VDISCARD] = 0;
+			s.c_cc[VDISCARD] = TTY_VDISABLE;
 #endif
 #if MUST_SET_LINE_DISCIPLINE
 			/*
@@ -604,10 +622,10 @@ public void raw_mode(lbool on)
 #if HAVE_OSPEED
 		ospeed = s.c_cflag & CBAUD;
 #endif
-		erase_char = s.c_cc[VERASE];
-		kill_char = s.c_cc[VKILL];
+		erase_char = tty_char(s.c_cc[VERASE]);
+		kill_char = tty_char(s.c_cc[VKILL]);
 #ifdef VWERASE
-		werase_char = s.c_cc[VWERASE];
+		werase_char = tty_char(s.c_cc[VWERASE]);
 #else
 		werase_char = CONTROL('W');
 #endif
@@ -619,10 +637,10 @@ public void raw_mode(lbool on)
 		s.c_cc[VMIN] = 1;
 		s.c_cc[VTIME] = 0;
 #ifdef VSTOP
-		s.c_cc[VSTOP] = 0;
+		s.c_cc[VSTOP] = TTY_VDISABLE;
 #endif
 #ifdef VSTART
-		s.c_cc[VSTART] = 0;
+		s.c_cc[VSTART] = TTY_VDISABLE;
 #endif
 	} else
 	{
@@ -983,10 +1001,15 @@ public void scrsize(void)
 	else if ((n = ltgetnum("cols", "co")) > 0)
 		sc_width = n;
 #endif
+	narrow_screen = FALSE;
 	if ((s = lgetenv("LESS_COLUMNS")) != NULL)
 	{
+		int term_width = sc_width;
 		int width = atoi(s);
 		sc_width = (width < 0) ? sc_width + width : width;
+		/* The terminal won't auto wrap at the right edge of a narrower screen. */
+		if (sc_width > 0 && sc_width < term_width)
+			narrow_screen = TRUE;
 	}
 	if (sc_width <= 0)
 		sc_width = DEF_SC_WIDTH;
@@ -1721,15 +1744,16 @@ static void get_term_info(void)
 	if (t1 == NULL)
 		t1 = "";
 	if (*sc_move == '\0')
-		t2 = "";
-	else
 	{
-		/* {{ FIXME: can overflow sbuf }} */
-		strcpy(sp, ltgoto(sc_move, 0, 0));
-		t2 = sp;
-		sp += strlen(sp) + 1;
+		sc_home = cheaper(t1, "", "|\b^");
+	} else
+	{
+		/* Copy to the heap, since it could overflow sbuf. */
+		char *move_home = save(ltgoto(sc_move, 0, 0));
+		sc_home = cheaper(t1, move_home, "|\b^");
+		if (sc_home != move_home)
+			free(move_home);
 	}
-	sc_home = cheaper(t1, t2, "|\b^");
 
 	sc_ll = ltgetstr("ll", "ll", &sp);
 
